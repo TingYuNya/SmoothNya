@@ -9,10 +9,15 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/TingYuNya/SmoothNya/releases/latest"><img src="https://img.shields.io/github/v/release/TingYuNya/SmoothNya?style=flat-square&label=Release&color=3482FF" alt="Latest Release"></a>
   <a href="https://github.com/TingYuNya/SmoothNya/actions/workflows/build.yml"><img src="https://img.shields.io/github/actions/workflow/status/TingYuNya/SmoothNya/build.yml?style=flat-square&label=Android%20CI" alt="Android CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPLv3-blue.svg?style=flat-square" alt="License: GPL v3"></a>
-  <img src="https://img.shields.io/badge/Android-11%20--%2017%20(API%2030%2B)-3482FF?style=flat-square" alt="Android 11 to 17">
+  <img src="https://img.shields.io/badge/Android-11%20--%2017%20(API%2030%2B)-2E74FF?style=flat-square" alt="Android 11 to 17">
   <img src="https://img.shields.io/badge/ROM-ColorOS%2011--17%20%7C%20OxygenOS%2012--17-191919?style=flat-square" alt="ColorOS and OxygenOS">
+</p>
+
+<p align="center">
+  <a href="https://github.com/TingYuNya/SmoothNya/releases/latest"><strong>前往 Releases 下载最新安装包 (SmoothNya-Universal.apk)</strong></a>
 </p>
 
 ---
@@ -112,7 +117,7 @@ $env:ANDROID_HOME = "C:\path\to\android-sdk"
 powershell -ExecutionPolicy Bypass -File .\build.ps1
 ```
 
-构建完成后将在仓库根目录生成已对齐并签名的 `SmoothNya-Universal.apk`。GitHub Actions 工作流（[`.github/workflows/build.yml`](.github/workflows/build.yml)）在每次推送与 Pull Request 时会自动执行完整的资源编译、字节码转换、APK 签名校验与包体合规检查，并上传构建产物。
+构建完成后将在仓库根目录生成已对齐并签名的 `SmoothNya-Universal.apk`。GitHub Actions 工作流（[`.github/workflows/build.yml`](.github/workflows/build.yml)）在每次推送与 Pull Request 时会自动执行完整的资源编译、字节码转换、APK 签名校验与包体合规检查；推送形如 `v1.4.1` 的版本标签时会自动发布 GitHub Release 并附带 `SmoothNya-Universal.apk` 与 `SHA256SUMS.txt`。
 
 ---
 
