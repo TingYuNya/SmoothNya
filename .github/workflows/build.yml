@@ -80,12 +80,17 @@ jobs:
             SHA256SUMS.txt
           if-no-files-found: error
 
-      - name: Publish GitHub Release on version tag
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Publish or update GitHub Release automatically
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v'))
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="${GITHUB_REF_NAME}"
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            TAG="${GITHUB_REF_NAME}"
+          else
+            VER="$(grep -oP 'android:versionName="\K[^"]+' AndroidManifest.xml | head -n 1)"
+            TAG="v${VER}"
+          fi
           SHA256="$(awk '{print $1}' SHA256SUMS.txt)"
           APK_KB="$(( $(wc -c < SmoothNya-Universal.apk) / 1024 ))"
           printf '%s\n' \
@@ -94,8 +99,9 @@ jobs:
             "免 Root、免 Shizuku 全局高刷锁定与分应用刷新率调度工具（适配 OPPO / 一加 / 真我，ColorOS 11–17 / OxygenOS 12–17 / realme UI 3–7 及以下）。" \
             "" \
             "### 下载与校验" \
-            "- 直接下载下方 \`SmoothNya-Universal.apk\` 安装即可（约 ${APK_KB} KB，零第三方库、零联网权限）。" \
+            "- 直接下载下方 \`SmoothNya-Universal.apk\` 安装即可（约 ${APK_KB} KB，固定签名支持覆盖更新，零第三方库、零联网权限）。" \
             "- SHA-256: \`${SHA256}\`" \
+            "- 提交哈希: \`${GITHUB_SHA::7}\`" \
             "" \
             "### 说明" \
             "- 日常锁高刷与分应用规则免 Root、免 Shizuku；Shizuku 仅用于新一代 ADFR 3.0 面板在画面完全静止时防掉 1 Hz（可选）。" \
@@ -103,9 +109,10 @@ jobs:
             > release_notes.md
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" SmoothNya-Universal.apk SHA256SUMS.txt --clobber
-            gh release edit "$TAG" --notes-file release_notes.md
+            gh release edit "$TAG" --title "SmoothNya ${TAG}" --notes-file release_notes.md --target "$GITHUB_SHA"
           else
             gh release create "$TAG" SmoothNya-Universal.apk SHA256SUMS.txt \
               --title "SmoothNya ${TAG}" \
-              --notes-file release_notes.md
+              --notes-file release_notes.md \
+              --target "$GITHUB_SHA"
           fi

@@ -76,11 +76,16 @@ public class MainActivity extends Activity {
     private LinearLayout secAbout;
     private TextView tvTip;
 
+    private LinearLayout heroCard;
+    private LinearLayout heroTop;
+    private LinearLayout hzGroup;
+    private View heroTopSpacer;
     private TextView tvTopBarTitle;
     private TextView tvTopBarHz;
     private TextView tvLargeTitle;
     private TextView tvSub;
     private TextView tvLiveHz;
+    private TextView tvUnit;
     private TextView tvStatusPill;
     private TextView tvDisplayVal;
     private TextView tvServiceVal;
@@ -610,48 +615,50 @@ public class MainActivity extends Activity {
         secHero = new LinearLayout(this);
         secHero.setOrientation(LinearLayout.VERTICAL);
 
-        LinearLayout heroCard = createHyperCard();
+        heroCard = createHyperCard();
         heroCard.setPadding(dp(18), dp(18), dp(18), dp(16));
 
-        LinearLayout heroTop = new LinearLayout(this);
+        heroTop = new LinearLayout(this);
         heroTop.setOrientation(LinearLayout.HORIZONTAL);
         heroTop.setGravity(Gravity.CENTER_VERTICAL);
 
-        LinearLayout hzGroup = new LinearLayout(this);
+        hzGroup = new LinearLayout(this);
         hzGroup.setOrientation(LinearLayout.HORIZONTAL);
         hzGroup.setGravity(Gravity.BOTTOM);
-        LinearLayout.LayoutParams hzLp = new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        hzLp.rightMargin = dp(8);
-        hzGroup.setLayoutParams(hzLp);
+        hzGroup.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         tvLiveHz = new TextView(this);
         tvLiveHz.setText("--");
-        tvLiveHz.setTextSize(48);
+        tvLiveHz.setTextSize(46);
+        tvLiveHz.setSingleLine(true);
         tvLiveHz.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         tvLiveHz.setFontFeatureSettings("tnum");
         tvLiveHz.setTextColor(colorTextPrimary);
-        tvLiveHz.setIncludeFontPadding(false);
         hzGroup.addView(tvLiveHz);
 
-        TextView tvUnit = new TextView(this);
+        tvUnit = new TextView(this);
         tvUnit.setText(" Hz");
-        tvUnit.setTextSize(17);
+        tvUnit.setTextSize(16);
+        tvUnit.setSingleLine(true);
         tvUnit.setTextColor(colorTextSecondary);
         LinearLayout.LayoutParams uLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        uLp.bottomMargin = dp(7);
+        uLp.bottomMargin = dp(6);
         hzGroup.addView(tvUnit, uLp);
 
         heroTop.addView(hzGroup);
 
+        heroTopSpacer = new View(this);
+        heroTop.addView(heroTopSpacer, new LinearLayout.LayoutParams(dp(8), 1, 1f));
+
         tvStatusPill = new TextView(this);
         tvStatusPill.setText("系统自动");
-        tvStatusPill.setTextSize(12.5f);
-        tvStatusPill.setMaxLines(1);
+        tvStatusPill.setTextSize(12);
+        tvStatusPill.setSingleLine(true);
         tvStatusPill.setEllipsize(TextUtils.TruncateAt.END);
         tvStatusPill.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        tvStatusPill.setPadding(dp(12), dp(6), dp(12), dp(6));
+        tvStatusPill.setPadding(dp(11), dp(6), dp(11), dp(6));
         heroTop.addView(tvStatusPill);
 
         heroCard.addView(heroTop);
@@ -843,16 +850,50 @@ public class MainActivity extends Activity {
 
         boolean dualPane = (newTier == TIER_UNFOLDED || newTier == TIER_EXPANDED);
 
-        // Adaptive typography scaling for ultra-compact split windows vs full phones/tablets
+        // Adaptive typography & Hero header orientation so 120 Hz + pill NEVER squeeze or wrap
+        float estHeroInnerDp;
+        if (dualPane) {
+            float maxContentDp = (newTier == TIER_EXPANDED) ? 980f : 880f;
+            float sideDp = (newTier == TIER_EXPANDED) ? 28f : 20f;
+            float gutterDp = (newTier == TIER_EXPANDED) ? 22f : 16f;
+            float contentDp = Math.min(widthDp - 2f * sideDp, maxContentDp);
+            estHeroInnerDp = (contentDp - gutterDp) * (1f / 2.04f) - 36f;
+        } else {
+            float sideDp = (newTier == TIER_ULTRA_COMPACT) ? 12f : 16f;
+            estHeroInnerDp = widthDp - 2f * sideDp - 36f;
+        }
+
+        boolean stackHeroPill = (estHeroInnerDp < 285f);
+        if (heroTop != null && heroTopSpacer != null && tvStatusPill != null) {
+            if (stackHeroPill) {
+                heroTop.setOrientation(LinearLayout.VERTICAL);
+                heroTop.setGravity(Gravity.START);
+                heroTopSpacer.setVisibility(View.GONE);
+                LinearLayout.LayoutParams pLp = (LinearLayout.LayoutParams) tvStatusPill.getLayoutParams();
+                pLp.topMargin = dp(8);
+                tvStatusPill.setLayoutParams(pLp);
+            } else {
+                heroTop.setOrientation(LinearLayout.HORIZONTAL);
+                heroTop.setGravity(Gravity.CENTER_VERTICAL);
+                heroTopSpacer.setVisibility(View.VISIBLE);
+                LinearLayout.LayoutParams pLp = (LinearLayout.LayoutParams) tvStatusPill.getLayoutParams();
+                pLp.topMargin = 0;
+                tvStatusPill.setLayoutParams(pLp);
+            }
+        }
+
         if (newTier == TIER_ULTRA_COMPACT) {
             tvLargeTitle.setTextSize(26);
             tvLiveHz.setTextSize(40);
+            tvUnit.setTextSize(15);
         } else if (dualPane) {
-            tvLargeTitle.setTextSize(32);
-            tvLiveHz.setTextSize(50);
+            tvLargeTitle.setTextSize(30);
+            tvLiveHz.setTextSize(stackHeroPill ? 42 : 46);
+            tvUnit.setTextSize(16);
         } else {
             tvLargeTitle.setTextSize(30);
-            tvLiveHz.setTextSize(48);
+            tvLiveHz.setTextSize(46);
+            tvUnit.setTextSize(16);
         }
 
         // Cleanly reparent section blocks between 1-pane and 2-pane without recreating controls
@@ -1279,7 +1320,7 @@ public class MainActivity extends Activity {
         texts.addView(tvName);
 
         TextView tvDesc = new TextView(this);
-        tvDesc.setText("开源作者 · 访问 SmoothNya 仓库");
+        tvDesc.setText("开源作者 · SmoothNya");
         tvDesc.setTextSize(12.5f);
         tvDesc.setMaxLines(1);
         tvDesc.setEllipsize(TextUtils.TruncateAt.END);
@@ -1328,7 +1369,7 @@ public class MainActivity extends Activity {
         tvK.setTextColor(colorTextPrimary);
         row.addView(tvK, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        String ver = "1.4.1";
+        String ver = "1.4.2";
         try {
             ver = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
         } catch (Throwable ignored) {}
