@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">SmoothNya</string>
+    <string name="tile_label">SmoothNya</string>
+    <string name="accessibility_service_label">SmoothNya · Per-App Refresh Rate</string>
+    <string name="accessibility_service_desc">Listens only to foreground app package changes to apply per-app refresh rate rules. Never reads screen content or user input.</string>
+</resources>

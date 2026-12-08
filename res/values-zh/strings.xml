@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">丝滑喵</string>
+    <string name="tile_label">丝滑喵</string>
+    <string name="accessibility_service_label">丝滑喵 · 分应用刷新率</string>
+    <string name="accessibility_service_desc">仅用于监听当前前台应用切换，以便按规则自动应用对应刷新率；不会读取任何屏幕内容或输入信息。</string>
+</resources>

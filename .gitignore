@@ -1,0 +1,23 @@
+# Build outputs
+build/
+*.apk
+*.apk.idsig
+*.idsig
+*.aab
+*.ap_
+*.dex
+*.class
+
+# Signing keys
+*.keystore
+*.jks
+
+# Local IDE & OS files
+.idea/
+.vscode/
+.gradle/
+local.properties
+*.iml
+*.log
+.DS_Store
+Thumbs.db
