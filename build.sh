@@ -71,6 +71,7 @@ fi
 OUT_APK="$PROJ_DIR/SmoothNya-Universal.apk"
 "$BUILD_TOOLS/apksigner" sign \
   --ks "$KEYSTORE" \
+  --ks-key-alias "$KEY_ALIAS" \
   --ks-pass "pass:$KEYSTORE_PASS" \
   --key-pass "pass:$KEY_PASS" \
   --out "$OUT_APK" \

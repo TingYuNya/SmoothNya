@@ -43,8 +43,25 @@ jobs:
           fi
 
       - name: Build and verify signed APK
+        env:
+          SIGNING_KEYSTORE_B64: ${{ secrets.SIGNING_KEYSTORE_B64 }}
+          SIGNING_KEYSTORE_PASS: ${{ secrets.SIGNING_KEYSTORE_PASS }}
+          SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          SIGNING_KEY_PASS: ${{ secrets.SIGNING_KEY_PASS }}
         run: |
           chmod +x ./build.sh
+          if [[ -n "$SIGNING_KEYSTORE_B64" ]]; then
+            echo "$SIGNING_KEYSTORE_B64" | base64 --decode > /tmp/release.keystore
+            chmod 600 /tmp/release.keystore
+            export KEYSTORE_PATH=/tmp/release.keystore
+            export KEYSTORE_PASS="$SIGNING_KEYSTORE_PASS"
+            export KEY_ALIAS="$SIGNING_KEY_ALIAS"
+            export KEY_PASS="$SIGNING_KEY_PASS"
+            trap 'rm -f /tmp/release.keystore' EXIT
+            echo "Signing with persistent repository release keystore."
+          else
+            echo "No signing secret available (fork/PR); using ephemeral debug keystore."
+          fi
           ./build.sh
           sha256sum SmoothNya-Universal.apk > SHA256SUMS.txt
           cat SHA256SUMS.txt
@@ -86,6 +103,7 @@ jobs:
             > release_notes.md
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" SmoothNya-Universal.apk SHA256SUMS.txt --clobber
+            gh release edit "$TAG" --notes-file release_notes.md
           else
             gh release create "$TAG" SmoothNya-Universal.apk SHA256SUMS.txt \
               --title "SmoothNya ${TAG}" \
