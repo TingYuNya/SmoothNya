@@ -55,7 +55,7 @@
 
 ## 核心特性
 
-- **真正免 Root 全局锁帧**：直接与 Oplus 底层显示模式服务交互，绕开常规 `min_refresh_rate` 在高版本 ColorOS 上被系统强行重置的问题；以无绑定 Token 方式提交投票，**划掉或关闭应用后台后锁帧依然保持**。
+- **真正免 Root 全局锁帧**：直接与 Oplus 底层显示模式服务交互，绕开常规 `min_refresh_rate` 在高版本 ColorOS 上被系统强行重置的问题；以无绑定 Token 方式提交投票，**划掉或关闭应用后台后锁帧依然保持**。内置 **ColorOS 16 / 16.1 多通道自适应与实测核验引擎**，若首选通道未生效会自动级联尝试 Token 会话强锁、150 级高优、70 级插帧直通（兼容独显插帧机型）及 Shizuku 通道，并自动检测系统「标准 60Hz」上限与提供一键诊断信息复制。
 - **分应用刷新率规则**：通过轻量事件驱动的无障碍服务（`canRetrieveWindowContent="false"`，不读取任何屏幕内容、零后台轮询），支持为单个应用独立指定「跟随全局」「系统自适应（恢复 LTPO 省电）」或任意本机支持的固定档位（如阅读器 / 视频软件自动恢复自适应，游戏 / 常用软件保持锁定高刷）；自动忽略输入法、状态栏与系统弹窗，避免切换闪烁。
 - **动态多档位切换**：自动读取本机支持的所有高刷档位（如 `自动 / 165 / 144 / 120 / 90 / 60 Hz`）并自适应排布界面卡片与控制中心循环列表。
 - **双策略可选**：
@@ -91,7 +91,7 @@ adb shell pm grant com.hzlock.coloros android.permission.WRITE_SECURE_SETTINGS
 
 ## 工作原理概述
 
-1. **显示模式投票**：按序探测 `oplusscreenmode`（ColorOS 12–17 / OxygenOS 12–17）与 `opposcreenmode`（ColorOS 11），动态解析 Binder 事务号并提交 140 级或 70 级刷新率投票；若遇到精简或受限环境则自动回退至标准系统设置项。
+1. **显示模式投票与实测自愈**：按序探测 `oplusscreenmode`（ColorOS 12–17 / OxygenOS 12–17）与 `opposcreenmode`（ColorOS 11），同时通过方法名与字段反射解析 Binder 事务号；提交 140 级或 70 级（含独显插帧芯片直通）投票后自动核验实时 `Display.Mode`，若在 ColorOS 16 / 16.1 等系统上未生效则自动尝试多路兼容通道并记忆最佳路径，切回自动时完整释放所有层级投票。
 2. **ADFR 与静态防掉帧**：通过 `settings_shutdown_adfr_oti` 关闭系统级 ADFR / TouchIdle；在已授权 Shizuku 的 ADFR 3.0 设备上同步切换 `adfr_factory_mode`，在锁定高刷与恢复省电之间完整闭环。
 3. **分应用规则优先级**：`省电模式暂停高刷 > 当前前台应用独立规则 > 全局锁定档位`。内置状态去重缓存，停留在同一应用或相同目标档位时不重复发起任何 Binder 或 Shizuku 调用。
 4. **零通知省电联动**：注册 `JobInfo.TriggerContentUri` 监听系统省电键变化，无需常驻前台服务通知即可在后台响应省电模式开关。

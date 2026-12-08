@@ -31,6 +31,7 @@ public final class Prefs {
     private static final String KEY_BOOT_RESTORE = "boot_restore";
     private static final String KEY_DISABLE_ON_POWER_SAVE = "disable_on_power_save";
     private static final String KEY_APP_RULES_ENABLED = "app_rules_enabled";
+    private static final String KEY_COMPAT_PATH = "compat_lock_path";
 
     private Prefs() {}
 
@@ -101,6 +102,14 @@ public final class Prefs {
 
     public static void setDisableOnPowerSave(Context ctx, boolean disable) {
         sp(ctx).edit().putBoolean(KEY_DISABLE_ON_POWER_SAVE, disable).apply();
+    }
+
+    public static String getPreferredCompatPath(Context ctx) {
+        return sp(ctx).getString(KEY_COMPAT_PATH, "");
+    }
+
+    public static void setPreferredCompatPath(Context ctx, String path) {
+        sp(ctx).edit().putString(KEY_COMPAT_PATH, path != null ? path : "").apply();
     }
 
     // ---- Per-App Refresh Rate Rules ----
