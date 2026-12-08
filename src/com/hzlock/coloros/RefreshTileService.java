@@ -24,7 +24,16 @@ public class RefreshTileService extends TileService {
         }
         Prefs.setTargetRateId(this, next);
         RefreshController.resetAppliedCache();
-        RefreshController.applyCurrent(this);
+        RefreshController.ApplyResult r = RefreshController.applyCurrent(this);
+        int effective = RefreshController.resolveEffectiveTargetRateId(this);
+        if (r.ok && !r.pausedByPowerSave && effective != Prefs.RATE_AUTO) {
+            RefreshController.verifyAndEscalateAsync(
+                    this,
+                    DeviceProfile.getDefaultDisplaySafe(this),
+                    effective,
+                    Prefs.isStrongLock(this),
+                    null);
+        }
         updateTileUi();
     }
 

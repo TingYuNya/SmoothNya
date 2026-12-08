@@ -7,11 +7,17 @@ import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
 import android.os.Parcel;
+import android.os.ParcelFileDescriptor;
 import android.util.Log;
 
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.concurrent.CopyOnWriteArraySet;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Lightweight zero-dependency Shizuku v13 Binder client for writing
@@ -29,8 +35,24 @@ public final class ShizukuBridge {
     private static final int TX_CHECK_SELF_PERMISSION = 16;
     private static final int TX_ATTACH_V13 = 18;
 
+    private static final int PROC_TX_GET_INPUT_STREAM = 2;
+    private static final int PROC_TX_GET_ERROR_STREAM = 3;
     private static final int PROC_TX_WAIT_FOR = 4;
     private static final int PROC_TX_DESTROY = 6;
+
+    public static final class ShellResult {
+        public final boolean ok;
+        public final int exitCode;
+        public final String stdout;
+        public final String stderr;
+
+        public ShellResult(boolean ok, int exitCode, String stdout, String stderr) {
+            this.ok = ok;
+            this.exitCode = exitCode;
+            this.stdout = stdout != null ? stdout : "";
+            this.stderr = stderr != null ? stderr : "";
+        }
+    }
 
     public interface Listener {
         void onShizukuStateChanged();
@@ -38,6 +60,7 @@ public final class ShizukuBridge {
 
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static final ExecutorService EXEC = Executors.newSingleThreadExecutor();
+    private static final ExecutorService STREAM_EXEC = Executors.newCachedThreadPool();
     private static final CopyOnWriteArraySet<Listener> LISTENERS = new CopyOnWriteArraySet<>();
 
     private static volatile IBinder sBinder;
@@ -244,9 +267,17 @@ public final class ShizukuBridge {
     }
 
     public static boolean runShellCommandSync(String shellCommand) {
+        return runShellCommandWithOutputSync(shellCommand).ok;
+    }
+
+    /**
+     * Executes a shell command via Shizuku IRemoteProcess while actively draining BOTH stdout
+     * and stderr pipes concurrently to prevent 64KB pipe deadlocks (e.g. dumpsys with DevOpts OFF).
+     */
+    public static ShellResult runShellCommandWithOutputSync(String shellCommand) {
         IBinder b = sBinder;
         if (b == null || !b.pingBinder() || !isPermissionGranted()) {
-            return false;
+            return new ShellResult(false, -1, "", "");
         }
         IBinder procBinder = null;
         Parcel data = Parcel.obtain();
@@ -261,27 +292,54 @@ public final class ShizukuBridge {
             procBinder = reply.readStrongBinder();
         } catch (Throwable t) {
             Log.w(TAG, "Shizuku newProcess failed: " + t);
-            return false;
+            return new ShellResult(false, -1, "", t.toString());
         } finally {
             reply.recycle();
             data.recycle();
         }
 
-        if (procBinder == null) return false;
+        if (procBinder == null) {
+            return new ShellResult(false, -1, "", "");
+        }
+
+        ParcelFileDescriptor stdoutPfd = getProcessStream(procBinder, PROC_TX_GET_INPUT_STREAM);
+        ParcelFileDescriptor stderrPfd = getProcessStream(procBinder, PROC_TX_GET_ERROR_STREAM);
+
+        Future<String> stderrFuture = null;
+        if (stderrPfd != null) {
+            final ParcelFileDescriptor errPfdFinal = stderrPfd;
+            stderrFuture = STREAM_EXEC.submit(() -> drainPfd(errPfdFinal, 4096));
+        }
+
+        String stdout = "";
+        String stderr = "";
         Parcel wData = Parcel.obtain();
         Parcel wReply = Parcel.obtain();
         try {
+            if (stdoutPfd != null) {
+                stdout = drainPfd(stdoutPfd, 16384);
+            }
+            if (stderrFuture != null) {
+                try {
+                    stderr = stderrFuture.get(3, TimeUnit.SECONDS);
+                } catch (Throwable ignored) {}
+            }
             wData.writeInterfaceToken(PROC_DESC);
             procBinder.transact(PROC_TX_WAIT_FOR, wData, wReply, 0);
             wReply.readException();
             int exitCode = wReply.readInt();
-            return exitCode == 0;
+            return new ShellResult(exitCode == 0, exitCode, stdout, stderr);
         } catch (Throwable t) {
             Log.w(TAG, "Shizuku waitFor failed: " + t);
-            return false;
+            return new ShellResult(false, -1, stdout, stderr);
         } finally {
             wReply.recycle();
             wData.recycle();
+            if (stderrFuture != null && !stderrFuture.isDone()) {
+                stderrFuture.cancel(true);
+            }
+            closeQuietly(stdoutPfd);
+            closeQuietly(stderrPfd);
             Parcel dData = Parcel.obtain();
             Parcel dReply = Parcel.obtain();
             try {
@@ -293,5 +351,47 @@ public final class ShizukuBridge {
                 dData.recycle();
             }
         }
+    }
+
+    private static ParcelFileDescriptor getProcessStream(IBinder procBinder, int txCode) {
+        Parcel data = Parcel.obtain();
+        Parcel reply = Parcel.obtain();
+        try {
+            data.writeInterfaceToken(PROC_DESC);
+            procBinder.transact(txCode, data, reply, 0);
+            reply.readException();
+            if (reply.readInt() != 0) {
+                return ParcelFileDescriptor.CREATOR.createFromParcel(reply);
+            }
+        } catch (Throwable ignored) {
+        } finally {
+            reply.recycle();
+            data.recycle();
+        }
+        return null;
+    }
+
+    private static String drainPfd(ParcelFileDescriptor pfd, int maxCaptureBytes) {
+        if (pfd == null) return "";
+        ByteArrayOutputStream baos = new ByteArrayOutputStream();
+        byte[] buf = new byte[4096];
+        try (InputStream is = new ParcelFileDescriptor.AutoCloseInputStream(pfd)) {
+            int n;
+            while ((n = is.read(buf)) != -1) {
+                int remaining = maxCaptureBytes - baos.size();
+                if (remaining > 0) {
+                    baos.write(buf, 0, Math.min(n, remaining));
+                }
+                // Keep reading to EOF even past maxCaptureBytes so child pipe never blocks
+            }
+        } catch (Throwable ignored) {}
+        return new String(baos.toByteArray(), StandardCharsets.UTF_8);
+    }
+
+    private static void closeQuietly(ParcelFileDescriptor pfd) {
+        if (pfd == null) return;
+        try {
+            pfd.close();
+        } catch (Throwable ignored) {}
     }
 }

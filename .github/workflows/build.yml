@@ -96,16 +96,22 @@ jobs:
           printf '%s\n' \
             "## SmoothNya ${TAG}" \
             "" \
-            "免 Root、免 Shizuku 全局高刷锁定与分应用刷新率调度工具（适配 OPPO / 一加 / 真我，ColorOS 11–17 / OxygenOS 12–17 / realme UI 3–7 及以下）。" \
+            "面向基于 Oplus 显示调度框架设备的免 Root 全局高刷锁定与分应用刷新率调度工具（ColorOS / OxygenOS / realme UI）。" \
             "" \
             "### 下载与校验" \
             "- 直接下载下方 \`SmoothNya-Universal.apk\` 安装即可（约 ${APK_KB} KB，固定签名支持覆盖更新，零第三方库、零联网权限）。" \
             "- SHA-256: \`${SHA256}\`" \
             "- 提交哈希: \`${GITHUB_SHA::7}\`" \
             "" \
+            "### 适配状态（如实披露）" \
+            "- **实机已验证**：仅 **OPPO Find N6 卫星通信版（ColorOS 17.0.1 / Android 17）** 完成作者实机验证（120 / 90 / 60 Hz 与自动锁定、折叠屏内外屏切换同步、Shizuku 关闭 ADFR 3.0 硬件 1 Hz）。" \
+            "- **已知待验证 / 存在限制风险**：ColorOS 16 / 16.1（含同基线 OxygenOS 16 / realme UI 7.0）已补充多通道自适应升级与 Shizuku 兜底通道，但仍待实机反馈验证（不保证免权限通道必然生效）；ColorOS 11 / realme UI 2.0 仅理论兼容且无 ADFR 2.0 / 3.0。" \
+            "- **理论兼容（未经作者实机验证）**：ColorOS 12–15、OxygenOS 12–15、realme UI 3–6 等搭载完整 Oplus 显示框架的高刷机型；欢迎在应用内通过「关于 → 兼容性诊断信息」复制报告到 Issues 反馈实测结果。" \
+            "- **明确不支持或受硬件限制**：Android 10 及以下（minSdk 30）、OxygenOS 11、realme UI Go / S / T / R Edition；非 Oplus 设备仅提供 \`WRITE_SETTINGS\` 最佳努力回退且不保证生效；60 Hz 物理屏及 60 Hz 副屏无法突破硬件上限。" \
+            "" \
             "### 说明" \
-            "- 日常锁高刷与分应用规则免 Root、免 Shizuku；Shizuku 仅用于新一代 ADFR 3.0 面板在画面完全静止时防掉 1 Hz（可选）。" \
-            "- 本工具调用了 ColorOS 未公开底层接口，后续系统 OTA 随时可能变更失效；强制锁高刷会增加耗电与发热，请按需使用并自行承担风险。" \
+            "- 免权限锁帧目前仅在 OPPO Find N6（ColorOS 17.0.1）实机验证；可选 Shizuku 授权用于 ADFR 3.0 LTPO 面板防硬件 1 Hz 静态降帧，以及 ColorOS 16 等受限系统的兜底通道。" \
+            "- 本工具调用了 ColorOS / Oplus 未公开底层接口，后续系统 OTA 随时可能变更失效；强制锁高刷与禁用静态降帧会增加耗电与发热，请按需使用并自行承担风险。" \
             > release_notes.md
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" SmoothNya-Universal.apk SHA256SUMS.txt --clobber

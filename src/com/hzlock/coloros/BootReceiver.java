@@ -3,7 +3,12 @@ package com.hzlock.coloros;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.os.Handler;
+import android.os.Looper;
 import android.util.Log;
+import android.view.Display;
+
+import java.util.concurrent.atomic.AtomicBoolean;
 
 public class BootReceiver extends BroadcastReceiver {
     private static final String TAG = "HzLockBoot";
@@ -19,6 +24,33 @@ public class BootReceiver extends BroadcastReceiver {
                     && Prefs.getTargetRateId(context) != Prefs.RATE_AUTO) {
                 RefreshController.ApplyResult r = RefreshController.applyCurrent(context);
                 Log.i(TAG, "Boot restore result: ok=" + r.ok + " msg=" + r.message);
+                int effective = RefreshController.resolveEffectiveTargetRateId(context);
+                Display defDisplay = DeviceProfile.getDefaultDisplaySafe(context);
+                if (r.ok && !r.pausedByPowerSave && effective != Prefs.RATE_AUTO && defDisplay != null) {
+                    final PendingResult pr = goAsync();
+                    final AtomicBoolean finished = new AtomicBoolean(false);
+                    final Runnable finishOnce = () -> {
+                        if (finished.compareAndSet(false, true) && pr != null) {
+                            try {
+                                pr.finish();
+                            } catch (Throwable ignored) {}
+                        }
+                    };
+                    // Safety timeout well below BroadcastReceiver's 10s ANR window
+                    new Handler(Looper.getMainLooper()).postDelayed(finishOnce, 5000L);
+                    RefreshController.verifyAndEscalateAsync(
+                            context,
+                            defDisplay,
+                            effective,
+                            Prefs.isStrongLock(context),
+                            vr -> {
+                                Log.i(TAG, "Boot verify: verified=" + vr.verified
+                                        + " escalated=" + vr.escalated
+                                        + " path=" + vr.pathId
+                                        + " live=" + vr.liveHz + "Hz");
+                                finishOnce.run();
+                            });
+                }
             } else {
                 RefreshController.requestTileUpdate(context);
             }

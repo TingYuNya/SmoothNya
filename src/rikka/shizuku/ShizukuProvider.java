@@ -21,12 +21,15 @@ public class ShizukuProvider extends ContentProvider {
 
     @Override
     public Bundle call(String method, String arg, Bundle extras) {
-        if (extras == null || method == null) {
+        if (method == null) {
             return null;
         }
-        extras.setClassLoader(BinderContainer.class.getClassLoader());
         Bundle reply = new Bundle();
         if ("sendBinder".equals(method)) {
+            if (extras == null) {
+                return null;
+            }
+            extras.setClassLoader(BinderContainer.class.getClassLoader());
             if (!ShizukuBridge.isBinderAlive()) {
                 BinderContainer container = extras.getParcelable(EXTRA_BINDER);
                 if (container != null && container.binder != null && getContext() != null) {

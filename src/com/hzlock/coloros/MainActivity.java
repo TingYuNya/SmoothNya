@@ -1,7 +1,6 @@
 package com.hzlock.coloros;
 
 import android.app.Activity;
-import android.app.StatusBarManager;
 import android.content.BroadcastReceiver;
 import android.content.ClipData;
 import android.content.ClipboardManager;
@@ -13,6 +12,7 @@ import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.database.ContentObserver;
 import android.graphics.Color;
+import android.graphics.Insets;
 import android.graphics.Outline;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
@@ -34,7 +34,9 @@ import android.view.HapticFeedbackConstants;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewOutlineProvider;
+import android.view.Window;
 import android.view.WindowInsets;
+import android.view.WindowInsetsController;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -127,6 +129,8 @@ public class MainActivity extends Activity {
     private int colorRingStroke;
     private int colorAmberBg;
     private int colorAmberText;
+    private int colorInfoBg;
+    private int colorInfoText;
 
     private boolean powerReceiversRegistered = false;
     private boolean initialEntrancePlayed = false;
@@ -136,6 +140,11 @@ public class MainActivity extends Activity {
     private float lastFontScale = 0f;
     private int insetTopPx = 0;
     private int insetBottomPx = 0;
+    private int insetLeftPx = 0;
+    private int insetRightPx = 0;
+    private boolean singleColModeGrid = false;
+    private boolean builtGridSingleCol = false;
+    private boolean lastStackHeroPill = false;
     private int lastDisplayedHz = -1;
     private int lastSelectedRateId = -999;
 
@@ -181,7 +190,8 @@ public class MainActivity extends Activity {
     private final ShizukuBridge.Listener shizukuListener = () -> {
         updateShizukuRowStatus();
         if (ShizukuBridge.isPermissionGranted()
-                && Prefs.getTargetRateId(MainActivity.this) != Prefs.RATE_AUTO
+                && RefreshController.hasVrrService()
+                && RefreshController.resolveEffectiveTargetRateId(MainActivity.this) != Prefs.RATE_AUTO
                 && Prefs.isDisableAdfr(MainActivity.this)
                 && !RefreshController.isPausedByPowerSave(MainActivity.this)
                 && RefreshController.getCurrentAdfrFactoryMode(MainActivity.this) != 1) {
@@ -207,17 +217,24 @@ public class MainActivity extends Activity {
         lastAppliedWidthPx = -1;
         lastSelectedRateId = -999;
         lastDisplayedHz = -1;
+        int initW = getResources().getDisplayMetrics().widthPixels;
+        singleColModeGrid = (initW / Math.max(0.5f, lastDensity)) < 320f;
+        lastStackHeroPill = false;
 
         initPalette();
         configureSystemBars();
         setContentView(buildUi());
+        applySystemBarAppearance();
+        if (rootView != null) {
+            rootView.post(this::applySystemBarAppearance);
+            rootView.requestApplyInsets();
+        }
         rebuildRateGridIfNeeded(true);
         syncControlsFromPrefs();
         updateShizukuRowStatus();
         updateAppRulesRowStatus();
         updateLiveDisplayReadout();
 
-        int initW = getResources().getDisplayMetrics().widthPixels;
         applyResponsiveLayout(initW, false);
 
         if (playEntrance && !initialEntrancePlayed) {
@@ -237,6 +254,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        applySystemBarAppearance();
         if (displayManager != null) {
             displayManager.registerDisplayListener(displayListener, handler);
         }
@@ -335,6 +353,9 @@ public class MainActivity extends Activity {
             getContentResolver().registerContentObserver(
                     Settings.System.getUriFor(PowerSaveWatcherJobService.KEY_SUPER_POWER_SAVE),
                     false, powerSaveObserver);
+            getContentResolver().registerContentObserver(
+                    Settings.Global.getUriFor(PowerSaveWatcherJobService.KEY_OPLUS_POWER_SAVE),
+                    false, powerSaveObserver);
             powerReceiversRegistered = true;
         } catch (Throwable ignored) {}
     }
@@ -351,7 +372,8 @@ public class MainActivity extends Activity {
     }
 
     private void onPowerSaveSystemChanged() {
-        if (Prefs.isDisableOnPowerSave(this) && Prefs.getTargetRateId(this) != Prefs.RATE_AUTO) {
+        if (Prefs.isDisableOnPowerSave(this)
+                && RefreshController.resolveEffectiveTargetRateId(this) != Prefs.RATE_AUTO) {
             applyAndRefreshUi();
         } else {
             updateLiveDisplayReadout();
@@ -377,6 +399,8 @@ public class MainActivity extends Activity {
             colorRingStroke = 0xFF4C4C52;
             colorAmberBg = 0xFF2E2212;
             colorAmberText = 0xFFFBBF24;
+            colorInfoBg = 0xFF1B2432;
+            colorInfoText = 0xFF93C5FD;
         } else {
             colorBg = 0xFFF7F7F7;
             colorCard = 0xFFFFFFFF;
@@ -393,21 +417,45 @@ public class MainActivity extends Activity {
             colorRingStroke = 0xFFCFD3DC;
             colorAmberBg = 0xFFFFF4E5;
             colorAmberText = 0xFFB45309;
+            colorInfoBg = 0xFFEFF6FF;
+            colorInfoText = 0xFF2563EB;
         }
     }
 
+    @SuppressWarnings("deprecation")
     private void configureSystemBars() {
-        getWindow().setStatusBarColor(Color.TRANSPARENT);
-        getWindow().setNavigationBarColor(Color.TRANSPARENT);
-        View decor = getWindow().getDecorView();
-        int flags = View.SYSTEM_UI_FLAG_LAYOUT_STABLE
-                | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
-                | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION;
-        if (!darkMode) {
-            flags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
-                    | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+        Window window = getWindow();
+        if (window == null) return;
+        window.setDecorFitsSystemWindows(false);
+        try {
+            if (Build.VERSION.SDK_INT < 35) {
+                window.setStatusBarContrastEnforced(false);
+            }
+            window.setNavigationBarContrastEnforced(false);
+        } catch (Throwable ignored) {}
+        applySystemBarAppearance();
+    }
+
+    private void applySystemBarAppearance() {
+        Window window = getWindow();
+        if (window == null) return;
+        WindowInsetsController controller = null;
+        try {
+            controller = window.getInsetsController();
+        } catch (Throwable ignored) {}
+        if (controller == null) {
+            View decor = window.getDecorView();
+            if (decor != null) {
+                try {
+                    controller = decor.getWindowInsetsController();
+                } catch (Throwable ignored) {}
+            }
         }
-        decor.setSystemUiVisibility(flags);
+        if (controller != null) {
+            int mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                    | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+            controller.setSystemBarsAppearance(darkMode ? 0 : mask, mask);
+        }
     }
 
     private int dp(int v) {
@@ -443,9 +491,14 @@ public class MainActivity extends Activity {
     }
 
     private Display getActiveDisplaySafe() {
-        Display d = getDisplay();
+        Display d = null;
+        try {
+            d = getDisplay();
+        } catch (Throwable ignored) {}
         if (d == null && displayManager != null) {
-            d = displayManager.getDisplay(Display.DEFAULT_DISPLAY);
+            try {
+                d = displayManager.getDisplay(Display.DEFAULT_DISPLAY);
+            } catch (Throwable ignored) {}
         }
         return d;
     }
@@ -565,7 +618,7 @@ public class MainActivity extends Activity {
         buildSectionAbout();
 
         tvTip = new TextView(this);
-        tvTip.setText("适配 OPPO / 一加 / 真我全系机型（ColorOS & OxygenOS），自动识别本机刷新率档位与折叠屏双屏；长按控制中心「丝滑喵」磁贴可快速进入。");
+        tvTip.setText("面向基于 Oplus 显示框架的 OPPO / 一加 / 真我设备（ColorOS / OxygenOS / realme UI），具体生效情况视机型与系统版本而定；长按控制中心「丝滑喵」磁贴可快速进入。");
         tvTip.setTextSize(12);
         tvTip.setLineSpacing(dpf(3), 1f);
         tvTip.setTextColor(colorTextSecondary);
@@ -573,15 +626,19 @@ public class MainActivity extends Activity {
 
         scrollView.addView(contentContainer);
 
-        // Window Insets (edge-to-edge safe across phones, foldables, tablets, gesture bars)
+        // Window Insets (edge-to-edge safe across phones, foldables, tablets, cutouts, 3-button & gesture bars)
         rootView.setOnApplyWindowInsetsListener((v, insets) -> {
-            insetTopPx = insets.getInsets(WindowInsets.Type.statusBars()).top;
-            insetBottomPx = insets.getInsets(WindowInsets.Type.navigationBars()).bottom;
+            Insets safe = insets.getInsets(
+                    WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+            insetTopPx = safe.top;
+            insetBottomPx = safe.bottom;
+            insetLeftPx = safe.left;
+            insetRightPx = safe.right;
             topBarWrap.setPadding(0, insetTopPx, 0, 0);
             int w = rootView.getWidth() > 0
                     ? rootView.getWidth()
                     : getResources().getDisplayMetrics().widthPixels;
-            applyHorizontalAndBottomPadding(w);
+            applyResponsiveLayout(w, false);
             return insets;
         });
 
@@ -717,11 +774,13 @@ public class MainActivity extends Activity {
 
         LinearLayout strategyCard = createHyperCard();
 
+        boolean hasVrr = RefreshController.hasVrrService();
+
         swStrongLock = new HyperSwitch(this);
         swStrongLock.setTheme(darkMode, colorAccent);
         strategyCard.addView(createHyperSwitchRow(
                 "强锁模式",
-                "140 级高优先权压制温控与低亮度降频，兼容含独立插帧芯片机型；关闭保留高温保护",
+                "140 级高优先权压制温控与低亮度降频（会增加发热耗电）；关闭切换为 70 级温控友好并保留高温保护",
                 swStrongLock, true, false));
         strategyCard.addView(createHairlineDivider(18));
 
@@ -729,13 +788,17 @@ public class MainActivity extends Activity {
         swDisableAdfr.setTheme(darkMode, colorAccent);
         strategyCard.addView(createHyperSwitchRow(
                 "禁止静止掉帧",
-                "锁定时关闭 ADFR / TouchIdle，阻止 LTPO 屏幕静止画面回落低帧率",
+                hasVrr
+                        ? "锁定时关闭 ADFR / TouchIdle，阻止 LTPO 屏幕静止画面回落低帧率"
+                        : "仅适用于支持 ADFR 的 LTPO OLED 屏幕（当前设备未检测到 VRR 服务，开启无额外效果）",
                 swDisableAdfr, false, false));
         strategyCard.addView(createHairlineDivider(18));
 
         View shizukuRow = createHyperChevronRow(
                 "ADFR 3.0 彻底防 1Hz（Shizuku）",
-                "仅用于新一代 LTPO 屏静止防掉帧（可选，不开启也可正常锁档）",
+                hasVrr
+                        ? "仅用于 LTPO OLED 屏静止防掉帧或系统级兼容回退（可选，常规机型不开启也可锁档）"
+                        : "主要用于 LTPO OLED 屏 ADFR 防掉帧（当前设备非 VRR 屏，仅在需要系统级兼容通道时可选）",
                 "检测中",
                 v -> {
                     v.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK);
@@ -753,8 +816,8 @@ public class MainActivity extends Activity {
                 v -> {
                     v.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK);
                     startActivity(new Intent(this, AppRulesActivity.class));
-                    if (!MotionKit.isReducedMotion(this)) {
-                        overridePendingTransition(R.anim.hyper_slide_in_right, R.anim.hyper_slide_out_left);
+                    if (Build.VERSION.SDK_INT < 34 && !MotionKit.isReducedMotion(this)) {
+                        applyLegacyOpenTransition();
                     }
                 },
                 false, false);
@@ -766,10 +829,17 @@ public class MainActivity extends Activity {
         swPowerSaveDisable.setTheme(darkMode, colorAccent);
         strategyCard.addView(createHyperSwitchRow(
                 "省电模式下禁用高刷",
-                "开启省电或超级省电时自动暂停高刷并恢复 LTPO，退出省电后自动恢复",
+                hasVrr
+                        ? "开启省电或超级省电时自动暂停高刷并恢复 LTPO，退出省电后自动恢复"
+                        : "开启省电或超级省电时自动暂停高刷锁定并恢复系统默认调度，退出省电后自动恢复",
                 swPowerSaveDisable, false, true));
 
         secStrategy.addView(strategyCard, cardMargin(0, 14));
+    }
+
+    @SuppressWarnings("deprecation")
+    private void applyLegacyOpenTransition() {
+        overridePendingTransition(R.anim.hyper_slide_in_right, R.anim.hyper_slide_out_left);
     }
 
     private void buildSectionAuto() {
@@ -791,7 +861,7 @@ public class MainActivity extends Activity {
         swBootRestore.setTheme(darkMode, colorAccent);
         autoCard.addView(createHyperSwitchRow(
                 "开机自动恢复锁定",
-                "重启后自动按上次选定档位重新锁定，无需连接电脑或开启 Shizuku",
+                "重启后自动按上次选定档位尝试恢复锁定（部分机型需放行自启动；若依赖 Shizuku 兼容通道需重启后重新激活 Shizuku）",
                 swBootRestore, false, false));
         autoCard.addView(createHairlineDivider(18));
 
@@ -818,7 +888,7 @@ public class MainActivity extends Activity {
         aboutCard.addView(createHairlineDivider(18));
         aboutCard.addView(createHyperChevronRow(
                 "兼容性诊断信息",
-                "复制机型、刷新率模式与底层通道状态（不含隐私），便于排查 ColorOS 16 适配",
+                "复制机型、刷新率模式与底层通道状态（不含隐私），便于排查机型与系统适配",
                 "复制",
                 v -> {
                     v.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK);
@@ -838,7 +908,8 @@ public class MainActivity extends Activity {
     private void applyResponsiveLayout(int liveWidthPx, boolean animate) {
         if (rootView == null || liveWidthPx <= 0) return;
         lastAppliedWidthPx = liveWidthPx;
-        float widthDp = liveWidthPx / getResources().getDisplayMetrics().density;
+        int safeWidthPx = Math.max(1, liveWidthPx - insetLeftPx - insetRightPx);
+        float widthDp = safeWidthPx / getResources().getDisplayMetrics().density;
 
         int newTier;
         if (widthDp < 360f) {
@@ -853,12 +924,11 @@ public class MainActivity extends Activity {
 
         applyHorizontalAndBottomPadding(liveWidthPx);
 
-        boolean tierChanged = (newTier != currentLayoutTier);
-        if (!tierChanged) {
-            return;
+        boolean wantSingleCol = (widthDp < 320f);
+        if (wantSingleCol != singleColModeGrid) {
+            singleColModeGrid = wantSingleCol;
+            rebuildRateGridIfNeeded(true);
         }
-        int prevTier = currentLayoutTier;
-        currentLayoutTier = newTier;
 
         boolean dualPane = (newTier == TIER_UNFOLDED || newTier == TIER_EXPANDED);
 
@@ -875,38 +945,52 @@ public class MainActivity extends Activity {
             estHeroInnerDp = widthDp - 2f * sideDp - 36f;
         }
 
+        boolean tierChanged = (newTier != currentLayoutTier);
         boolean stackHeroPill = (estHeroInnerDp < 285f);
-        if (heroTop != null && heroTopSpacer != null && tvStatusPill != null) {
-            if (stackHeroPill) {
-                heroTop.setOrientation(LinearLayout.VERTICAL);
-                heroTop.setGravity(Gravity.START);
-                heroTopSpacer.setVisibility(View.GONE);
-                LinearLayout.LayoutParams pLp = (LinearLayout.LayoutParams) tvStatusPill.getLayoutParams();
-                pLp.topMargin = dp(8);
-                tvStatusPill.setLayoutParams(pLp);
+
+        int metaMaxLines = (estHeroInnerDp < 340f || widthDp < 420f) ? 2 : 1;
+        if (tvDisplayVal != null) tvDisplayVal.setMaxLines(metaMaxLines);
+        if (tvServiceVal != null) tvServiceVal.setMaxLines(metaMaxLines);
+
+        if (tierChanged || stackHeroPill != lastStackHeroPill) {
+            lastStackHeroPill = stackHeroPill;
+            if (heroTop != null && heroTopSpacer != null && tvStatusPill != null) {
+                if (stackHeroPill) {
+                    heroTop.setOrientation(LinearLayout.VERTICAL);
+                    heroTop.setGravity(Gravity.START);
+                    heroTopSpacer.setVisibility(View.GONE);
+                    LinearLayout.LayoutParams pLp = (LinearLayout.LayoutParams) tvStatusPill.getLayoutParams();
+                    pLp.topMargin = dp(8);
+                    tvStatusPill.setLayoutParams(pLp);
+                } else {
+                    heroTop.setOrientation(LinearLayout.HORIZONTAL);
+                    heroTop.setGravity(Gravity.CENTER_VERTICAL);
+                    heroTopSpacer.setVisibility(View.VISIBLE);
+                    LinearLayout.LayoutParams pLp = (LinearLayout.LayoutParams) tvStatusPill.getLayoutParams();
+                    pLp.topMargin = 0;
+                    tvStatusPill.setLayoutParams(pLp);
+                }
+            }
+            if (newTier == TIER_ULTRA_COMPACT) {
+                tvLargeTitle.setTextSize(26);
+                tvLiveHz.setTextSize(widthDp < 300f ? 36 : 40);
+                tvUnit.setTextSize(15);
+            } else if (dualPane) {
+                tvLargeTitle.setTextSize(30);
+                tvLiveHz.setTextSize(stackHeroPill ? 42 : 46);
+                tvUnit.setTextSize(16);
             } else {
-                heroTop.setOrientation(LinearLayout.HORIZONTAL);
-                heroTop.setGravity(Gravity.CENTER_VERTICAL);
-                heroTopSpacer.setVisibility(View.VISIBLE);
-                LinearLayout.LayoutParams pLp = (LinearLayout.LayoutParams) tvStatusPill.getLayoutParams();
-                pLp.topMargin = 0;
-                tvStatusPill.setLayoutParams(pLp);
+                tvLargeTitle.setTextSize(30);
+                tvLiveHz.setTextSize(46);
+                tvUnit.setTextSize(16);
             }
         }
 
-        if (newTier == TIER_ULTRA_COMPACT) {
-            tvLargeTitle.setTextSize(26);
-            tvLiveHz.setTextSize(40);
-            tvUnit.setTextSize(15);
-        } else if (dualPane) {
-            tvLargeTitle.setTextSize(30);
-            tvLiveHz.setTextSize(stackHeroPill ? 42 : 46);
-            tvUnit.setTextSize(16);
-        } else {
-            tvLargeTitle.setTextSize(30);
-            tvLiveHz.setTextSize(46);
-            tvUnit.setTextSize(16);
+        if (!tierChanged) {
+            return;
         }
+        int prevTier = currentLayoutTier;
+        currentLayoutTier = newTier;
 
         // Cleanly reparent section blocks between 1-pane and 2-pane without recreating controls
         detachFromParent(secHero);
@@ -962,16 +1046,17 @@ public class MainActivity extends Activity {
 
     private void applyHorizontalAndBottomPadding(int liveWidthPx) {
         if (contentContainer == null || topBar == null || liveWidthPx <= 0) return;
-        float widthDp = liveWidthPx / getResources().getDisplayMetrics().density;
+        int safeWidthPx = Math.max(1, liveWidthPx - insetLeftPx - insetRightPx);
+        float widthDp = safeWidthPx / getResources().getDisplayMetrics().density;
 
         int minPad;
         int maxContentPx;
         if (widthDp < 360f) {
             minPad = dp(12);
-            maxContentPx = liveWidthPx;
+            maxContentPx = safeWidthPx;
         } else if (widthDp < 600f) {
             minPad = dp(16);
-            maxContentPx = liveWidthPx;
+            maxContentPx = safeWidthPx;
         } else if (widthDp < 840f) {
             minPad = dp(20);
             maxContentPx = dp(880);
@@ -980,9 +1065,11 @@ public class MainActivity extends Activity {
             maxContentPx = dp(980);
         }
 
-        int sidePad = Math.max(minPad, (liveWidthPx - maxContentPx) / 2);
-        contentContainer.setPadding(sidePad, dp(2), sidePad, insetBottomPx + dp(28));
-        topBar.setPadding(sidePad + dp(4), dp(4), sidePad + dp(4), dp(4));
+        int sidePad = Math.max(minPad, (safeWidthPx - maxContentPx) / 2);
+        int leftPad = insetLeftPx + sidePad;
+        int rightPad = insetRightPx + sidePad;
+        contentContainer.setPadding(leftPad, dp(2), rightPad, insetBottomPx + dp(28));
+        topBar.setPadding(leftPad + dp(4), dp(4), rightPad + dp(4), dp(4));
     }
 
     private static void detachFromParent(View v) {
@@ -995,10 +1082,11 @@ public class MainActivity extends Activity {
 
     private void rebuildRateGridIfNeeded(boolean force) {
         int[] detected = DeviceProfile.getSelectableRateIds(this, getActiveDisplaySafe());
-        if (!force && Arrays.equals(detected, rateIds)) {
+        if (!force && Arrays.equals(detected, rateIds) && builtGridSingleCol == singleColModeGrid) {
             return;
         }
         rateIds = detected;
+        builtGridSingleCol = singleColModeGrid;
         modeGridContainer.removeAllViews();
 
         int n = rateIds.length;
@@ -1007,6 +1095,20 @@ public class MainActivity extends Activity {
         rateDescViews = new TextView[n];
         rateCheckBadges = new FrameLayout[n];
         rateCheckIcons = new ImageView[n];
+
+        if (singleColModeGrid) {
+            for (int i = 0; i < n; i++) {
+                LinearLayout tile = buildModeSubTile(i, rateIds[i]);
+                LinearLayout.LayoutParams tLp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                if (i > 0) {
+                    tLp.topMargin = dp(8);
+                }
+                modeGridContainer.addView(tile, tLp);
+            }
+            refreshModeCardStyles(false);
+            return;
+        }
 
         int idx = 0;
         boolean oddCount = (n % 2 == 1);
@@ -1098,7 +1200,7 @@ public class MainActivity extends Activity {
         tile.setOnClickListener(v -> {
             v.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK);
             Prefs.setTargetRateId(this, chosenRate);
-            applyAndRefreshUi();
+            applyGlobalRateAndRefreshUi(chosenRate);
         });
 
         rateCards[idx] = tile;
@@ -1166,7 +1268,7 @@ public class MainActivity extends Activity {
         TextView tvV = new TextView(this);
         tvV.setText(initialVal);
         tvV.setTextSize(13);
-        tvV.setMaxLines(1);
+        tvV.setMaxLines(2);
         tvV.setEllipsize(TextUtils.TruncateAt.END);
         tvV.setGravity(Gravity.END);
         tvV.setTextColor(colorTextPrimary);
@@ -1381,7 +1483,7 @@ public class MainActivity extends Activity {
         tvK.setTextColor(colorTextPrimary);
         row.addView(tvK, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        String ver = "1.4.3";
+        String ver = "1.4.4";
         try {
             ver = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
         } catch (Throwable ignored) {}
@@ -1416,6 +1518,18 @@ public class MainActivity extends Activity {
             startActivity(intent);
         } catch (Throwable t) {
             Toast.makeText(this, "请手动前往系统设置 → 显示与亮度 → 屏幕刷新率", Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void openWriteSettingsPermission() {
+        try {
+            Intent intent = new Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS,
+                    Uri.parse("package:" + getPackageName()));
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(intent);
+            Toast.makeText(this, "请开启「允许修改系统设置」，再返回重试锁定刷新率", Toast.LENGTH_LONG).show();
+        } catch (Throwable t) {
+            Toast.makeText(this, "请手动前往应用信息 → 允许修改系统设置", Toast.LENGTH_LONG).show();
         }
     }
 
@@ -1470,7 +1584,10 @@ public class MainActivity extends Activity {
     private void onShizukuRowClicked() {
         if (ShizukuBridge.isPermissionGranted()) {
             applyAndRefreshUi();
-            Toast.makeText(this, "Shizuku 已授权，ADFR 3.0 静止防掉帧已生效", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, RefreshController.hasVrrService()
+                    ? "Shizuku 已授权，ADFR 3.0 防掉帧与系统级兼容通道已就绪"
+                    : "Shizuku 已授权（系统级兼容通道已就绪；当前非 VRR 屏无需 ADFR 防 1Hz）",
+                    Toast.LENGTH_SHORT).show();
         } else if (ShizukuBridge.isBinderAlive()) {
             ShizukuBridge.requestPermission(1001);
         } else {
@@ -1482,7 +1599,7 @@ public class MainActivity extends Activity {
                     return;
                 }
             } catch (Throwable ignored) {}
-            Toast.makeText(this, "未检测到运行中的 Shizuku（不安装也可正常锁高刷）", Toast.LENGTH_LONG).show();
+            Toast.makeText(this, "未检测到运行中的 Shizuku（常规机型不安装也可正常锁高刷）", Toast.LENGTH_LONG).show();
         }
     }
 
@@ -1525,7 +1642,7 @@ public class MainActivity extends Activity {
         swPowerSaveDisable.setOnCheckedChangeListener((sw, isChecked) -> {
             Prefs.setDisableOnPowerSave(this, isChecked);
             PowerSaveWatcherJobService.syncSchedule(this, true);
-            if (Prefs.getTargetRateId(this) != Prefs.RATE_AUTO) {
+            if (RefreshController.resolveEffectiveTargetRateId(this) != Prefs.RATE_AUTO) {
                 applyAndRefreshUi();
             } else {
                 updateLiveDisplayReadout();
@@ -1542,15 +1659,33 @@ public class MainActivity extends Activity {
         updateFeedbackLine(rateId, strong, disableAdfr);
     }
 
+    private boolean needsWriteSettingsFallbackPermission() {
+        return !RefreshController.isServiceAvailable()
+                && !RefreshController.hasWriteSettingsPermission(this)
+                && !ShizukuBridge.isPermissionGranted();
+    }
+
     private void updateFeedbackLine(int rateId, boolean strong, boolean disableAdfr) {
-        if (rateId == Prefs.RATE_AUTO) {
-            tvFeedback.setText("当前由系统自动调度刷新率，轻触上方卡片即可全局锁定");
+        Display d = getActiveDisplaySafe();
+        int displayMaxHz = Math.round(DeviceProfile.getDisplayMaxHz(d));
+        boolean is60HzOnly = (displayMaxHz > 0 && displayMaxHz <= 61);
+        if (needsWriteSettingsFallbackPermission()) {
+            tvFeedback.setText("未检测到 Oplus 刷新率服务，请先轻触上方提示授予「修改系统设置」以使用配置回退");
+        } else if (rateId == Prefs.RATE_AUTO) {
+            if (is60HzOnly) {
+                tvFeedback.setText("当前屏幕硬件最高 " + displayMaxHz + " Hz，仅支持系统自动与基础 60 Hz 锁定");
+            } else {
+                tvFeedback.setText("当前由系统自动调度刷新率，轻触上方卡片即可全局锁定");
+            }
         } else if (RefreshController.isPausedByPowerSave(this)) {
             tvFeedback.setText("省电模式已暂停高刷（目标 " + Prefs.rateLabel(rateId) + "，退出省电后自动恢复）");
         } else {
-            tvFeedback.setText("当前策略：" + (strong ? "140 级强锁" : "70 级温控友好")
-                    + " · " + Prefs.rateLabel(rateId)
-                    + (disableAdfr ? " · 已禁止静止掉帧" : " · 允许静态降帧"));
+            String base = "当前策略：" + (strong ? "140 级强锁" : "70 级温控友好")
+                    + " · " + Prefs.rateLabel(rateId);
+            if (RefreshController.hasVrrService()) {
+                base += (disableAdfr ? " · 已禁止静止掉帧" : " · 允许静态降帧");
+            }
+            tvFeedback.setText(base);
         }
     }
 
@@ -1579,33 +1714,65 @@ public class MainActivity extends Activity {
         }
     }
 
+    private void applyGlobalRateAndRefreshUi(int chosenRate) {
+        applyInternalAndRefreshUi(chosenRate, true);
+    }
+
     private void applyAndRefreshUi() {
+        applyInternalAndRefreshUi(RefreshController.resolveEffectiveTargetRateId(this), false);
+    }
+
+    private void applyInternalAndRefreshUi(int targetRateId, boolean explicitGlobalTap) {
         refreshModeCardStyles(true);
-        RefreshController.ApplyResult r = RefreshController.applyCurrent(this);
-        int effectiveRate = RefreshController.resolveEffectiveTargetRateId(this);
         boolean strongLock = Prefs.isStrongLock(this);
+        boolean disableAdfr = Prefs.isDisableAdfr(this);
+        RefreshController.ApplyResult r = explicitGlobalTap
+                ? RefreshController.apply(this, targetRateId, strongLock, disableAdfr)
+                : RefreshController.applyCurrent(this);
+        int effectiveRate = explicitGlobalTap
+                ? targetRateId
+                : RefreshController.resolveEffectiveTargetRateId(this);
+        int splitAppRule = RefreshController.getActiveAppRuleOverride(this);
+        final String splitNote = (explicitGlobalTap && isInMultiWindowMode()
+                && splitAppRule != Prefs.RULE_FOLLOW_GLOBAL && splitAppRule != targetRateId)
+                ? ("（分屏应用存在独立规则：" + Prefs.ruleBadgeLabel(splitAppRule) + "）")
+                : "";
+        boolean hasVrr = RefreshController.hasVrrService();
+
         if (!r.ok) {
-            tvFeedback.setText(r.message);
-            Toast.makeText(this, r.message, Toast.LENGTH_SHORT).show();
+            if (needsWriteSettingsFallbackPermission()) {
+                tvFeedback.setText("未检测到 Oplus 服务，请先轻触上方提示授予「修改系统设置」权限");
+                Toast.makeText(this, "请授予「修改系统设置」权限以启用系统配置回退", Toast.LENGTH_SHORT).show();
+            } else {
+                tvFeedback.setText(r.message);
+                Toast.makeText(this, r.message, Toast.LENGTH_SHORT).show();
+            }
         } else if (r.pausedByPowerSave) {
             tvFeedback.setText(r.message);
-        } else if (r.adfrPermissionMissing && Prefs.isDisableAdfr(this)
-                && effectiveRate != Prefs.RATE_AUTO && RefreshController.hasVrrService()) {
-            tvFeedback.setText(r.message + "（如需禁静止掉帧，请授权 Shizuku 或 ADB）");
+        } else if (r.adfrPermissionMissing && disableAdfr
+                && effectiveRate != Prefs.RATE_AUTO && hasVrr) {
+            tvFeedback.setText(r.message + "（如需禁静止掉帧，请授权 Shizuku 或 ADB）" + splitNote);
         } else {
             tvFeedback.setText(r.message
-                    + (effectiveRate != Prefs.RATE_AUTO && Prefs.isDisableAdfr(this) && r.adfrUpdated
-                    ? " · ADFR/OTI 已关闭" : ""));
+                    + (effectiveRate != Prefs.RATE_AUTO && disableAdfr && r.adfrUpdated && hasVrr
+                    ? " · ADFR/OTI 已关闭" : "")
+                    + splitNote);
         }
         if (r.ok && !r.pausedByPowerSave && effectiveRate != Prefs.RATE_AUTO) {
             RefreshController.verifyAndEscalateAsync(
                     this, getActiveDisplaySafe(), effectiveRate, strongLock, vr -> {
                         if (isFinishing() || isDestroyed()) return;
-                        if (vr.verified && vr.escalated) {
-                            tvFeedback.setText("已通过兼容通道锁定 " + vr.targetHz + " Hz（" + vr.pathLabel + "）");
+                        if (vr.displayUnsupported) {
+                            int capHz = vr.displayMaxHz > 0 ? vr.displayMaxHz : vr.liveHz;
+                            tvFeedback.setText("当前屏幕硬件最高 " + capHz + " Hz（已保留目标 " + vr.targetHz + " Hz 设置）");
+                        } else if (vr.verified && vr.escalated) {
+                            tvFeedback.setText("已通过兼容通道锁定 " + vr.targetHz + " Hz（" + vr.pathLabel + "）" + splitNote);
                         } else if (!vr.verified) {
                             if (vr.systemCapped60) {
                                 tvFeedback.setText("系统刷新率当前设为「标准 60Hz」，请先在系统显示设置中改为「智能切换」或「高」");
+                            } else if (vr.systemCappedBelowTarget
+                                    || (vr.targetHz > 122 && vr.liveHz >= 115 && vr.liveHz <= 125)) {
+                                tvFeedback.setText("目标 " + vr.targetHz + " Hz 疑似受系统 120Hz 上限、单脉冲 DC 调光或游戏白名单限制");
                             } else {
                                 tvFeedback.setText("实测仍为 " + vr.liveHz + " Hz（目标 " + vr.targetHz
                                         + " Hz），轻触上方提示或「关于 → 兼容性诊断信息」可复制报告反馈");
@@ -1614,95 +1781,191 @@ public class MainActivity extends Activity {
                         updateLiveDisplayReadout();
                     });
         }
+        updateLiveDisplayReadout();
         handler.postDelayed(this::updateLiveDisplayReadout, 120);
         handler.postDelayed(this::updateLiveDisplayReadout, 450);
+    }
+
+    private void setStatusPill(String text, int textColor, int bgColor) {
+        if (tvStatusPill == null) return;
+        tvStatusPill.setText(text);
+        tvStatusPill.setTextColor(textColor);
+        tvStatusPill.setBackground(roundBg(bgColor, 16, 0f, 0));
+    }
+
+    private void showHeroBanner(String text, boolean isAlert, View.OnClickListener onClick) {
+        if (tvPowerSaveBanner == null) return;
+        tvPowerSaveBanner.setText(text);
+        tvPowerSaveBanner.setTextColor(isAlert ? colorAmberText : colorInfoText);
+        tvPowerSaveBanner.setBackground(roundBg(isAlert ? colorAmberBg : colorInfoBg, 12, 0, 0));
+        if (onClick != null) {
+            tvPowerSaveBanner.setClickable(true);
+            tvPowerSaveBanner.setOnClickListener(onClick);
+        } else {
+            tvPowerSaveBanner.setOnClickListener(null);
+            tvPowerSaveBanner.setClickable(false);
+        }
+        MotionKit.setVisibleAnimated(tvPowerSaveBanner, true);
+    }
+
+    private void hideHeroBanner() {
+        if (tvPowerSaveBanner == null) return;
+        tvPowerSaveBanner.setOnClickListener(null);
+        tvPowerSaveBanner.setClickable(false);
+        MotionKit.setVisibleAnimated(tvPowerSaveBanner, false);
     }
 
     private void updateLiveDisplayReadout() {
         Display d = getActiveDisplaySafe();
         int liveHz = 0;
         if (d != null) {
-            Display.Mode mode = d.getMode();
-            liveHz = Math.round(mode.getRefreshRate());
-            if (liveHz != lastDisplayedHz) {
-                MotionKit.animateHzNumber(tvLiveHz, lastDisplayedHz, liveHz);
-                lastDisplayedHz = liveHz;
+            Display.Mode mode = null;
+            try {
+                mode = d.getMode();
+            } catch (Throwable ignored) {}
+            if (mode != null) {
+                liveHz = Math.round(mode.getRefreshRate());
+                if (liveHz != lastDisplayedHz) {
+                    MotionKit.animateHzNumber(tvLiveHz, lastDisplayedHz, liveHz);
+                    lastDisplayedHz = liveHz;
+                }
+                tvTopBarHz.setText(liveHz + " Hz");
+                int w = mode.getPhysicalWidth();
+                int h = mode.getPhysicalHeight();
+                String form = DeviceProfile.describeScreenFormFactor(this, d, isInMultiWindowMode());
+                tvDisplayVal.setText(form + " · " + w + "×" + h + " · 模式 #" + mode.getModeId());
             }
-            tvTopBarHz.setText(liveHz + " Hz");
-            int w = mode.getPhysicalWidth();
-            int h = mode.getPhysicalHeight();
-            String form = DeviceProfile.describeScreenFormFactor(this, d, isInMultiWindowMode());
-            tvDisplayVal.setText(form + " · " + w + "×" + h + " · 模式 #" + mode.getModeId());
         }
 
+        float displayMaxHzF = DeviceProfile.getDisplayMaxHz(d);
+        int displayMaxHz = Math.round(displayMaxHzF);
+        boolean is60HzOnlyPanel = (displayMaxHz > 0 && displayMaxHz <= 61);
+
         int target = Prefs.getTargetRateId(this);
-        int targetHz = Math.round(Prefs.getHzForRateId(target));
+        float targetHzF = Prefs.getHzForRateId(target);
+        int targetHz = Math.round(targetHzF);
         boolean strong = Prefs.isStrongLock(this);
         boolean paused = RefreshController.isPausedByPowerSave(this);
-        int adfrState = RefreshController.getCurrentAdfrShutdownState(this);
-        int factoryMode = RefreshController.getCurrentAdfrFactoryMode(this);
-        boolean zeroDropOn = (adfrState == 3 && factoryMode == 1);
-        boolean rateMismatchNow = (target != Prefs.RATE_AUTO && targetHz > 0 && liveHz > 0
+        boolean hasVrr = RefreshController.hasVrrService();
+        int adfrState = hasVrr ? RefreshController.getCurrentAdfrShutdownState(this) : 0;
+        int factoryMode = hasVrr ? RefreshController.getCurrentAdfrFactoryMode(this) : 0;
+        boolean zeroDropOn = hasVrr && (adfrState == 3 && factoryMode == 1);
+
+        boolean needWriteSettingsBanner = needsWriteSettingsFallbackPermission();
+        boolean displayPhysicallyCapped = (target != Prefs.RATE_AUTO && targetHzF > 0f && d != null
+                && !DeviceProfile.isTargetHzSupportedOnDisplay(d, targetHzF));
+        int activeAppRule = RefreshController.getActiveAppRuleOverride(this);
+        boolean splitAppOverrideActive = (isInMultiWindowMode()
+                && activeAppRule != Prefs.RULE_FOLLOW_GLOBAL && activeAppRule != target);
+
+        boolean rateMismatchNow = (!displayPhysicallyCapped && !splitAppOverrideActive
+                && target != Prefs.RATE_AUTO && targetHz > 0 && liveHz > 0
                 && Math.abs(liveHz - targetHz) > 3);
         boolean capped60 = (rateMismatchNow && targetHz > 61 && RefreshController.isSystemCappedAt60Hz(this));
         boolean verifyFailed = (rateMismatchNow && RefreshController.isLastVerifyMismatch());
+        boolean cappedBelowTarget = (rateMismatchNow && !capped60
+                && (RefreshController.isSystemCappedBelowTarget(this, targetHzF)
+                || (verifyFailed && targetHz > 122 && liveHz >= 115 && liveHz <= 125)));
 
-        if (target == Prefs.RATE_AUTO) {
-            tvStatusPill.setText("系统自动");
-            tvStatusPill.setTextColor(colorTextSecondary);
-            tvStatusPill.setBackground(roundBg(colorPillInactive, 16, 0f, 0));
-            tvPowerSaveBanner.setOnClickListener(null);
-            tvPowerSaveBanner.setClickable(false);
-            MotionKit.setVisibleAnimated(tvPowerSaveBanner, false);
+        if (needWriteSettingsBanner) {
+            if (target == Prefs.RATE_AUTO) {
+                setStatusPill("系统自动", colorTextSecondary, colorPillInactive);
+            } else {
+                setStatusPill("需修改系统设置", colorAmberText, colorAmberBg);
+            }
+            showHeroBanner(
+                    "未检测到 Oplus 刷新率服务，当前设备仅支持系统配置回退。轻触授予「修改系统设置」权限 ›",
+                    true,
+                    v -> {
+                        v.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK);
+                        openWriteSettingsPermission();
+                    });
+        } else if (target == Prefs.RATE_AUTO) {
+            setStatusPill("系统自动", colorTextSecondary, colorPillInactive);
+            if (is60HzOnlyPanel) {
+                showHeroBanner("当前屏幕硬件最高 " + displayMaxHz + " Hz，软件无法突破物理刷新率上限", false, null);
+            } else {
+                hideHeroBanner();
+            }
         } else if (paused) {
-            tvStatusPill.setText("省电已暂停");
-            tvStatusPill.setTextColor(colorAmberText);
-            tvStatusPill.setBackground(roundBg(colorAmberBg, 16, 0f, 0));
-            tvPowerSaveBanner.setText("当前处于省电模式，已自动暂停高刷；退出省电后将自动恢复 " + Prefs.rateLabel(target));
-            tvPowerSaveBanner.setOnClickListener(null);
-            tvPowerSaveBanner.setClickable(false);
-            MotionKit.setVisibleAnimated(tvPowerSaveBanner, true);
+            setStatusPill("省电已暂停", colorAmberText, colorAmberBg);
+            showHeroBanner(
+                    "当前处于省电模式，已自动暂停高刷；退出省电后将自动恢复 " + Prefs.rateLabel(target),
+                    true,
+                    null);
+        } else if (displayPhysicallyCapped) {
+            int capHz = displayMaxHz > 0 ? displayMaxHz : liveHz;
+            setStatusPill("当前屏幕最高 " + capHz + "Hz", colorInfoText, colorInfoBg);
+            boolean primaryNonFoldable = (d.getDisplayId() == Display.DEFAULT_DISPLAY && !DeviceProfile.isLikelyFoldable());
+            String capMsg = (is60HzOnlyPanel && primaryNonFoldable)
+                    ? ("当前屏幕硬件最高 " + capHz + " Hz，软件无法突破物理刷新率上限")
+                    : ("当前活动屏幕硬件最高 " + capHz + " Hz（已设目标 " + targetHz + " Hz），切回高刷主/内屏后自动恢复生效");
+            showHeroBanner(capMsg, false, null);
         } else if (capped60) {
-            tvStatusPill.setText("受系统 60Hz 限制");
-            tvStatusPill.setTextColor(colorAmberText);
-            tvStatusPill.setBackground(roundBg(colorAmberBg, 16, 0f, 0));
-            tvPowerSaveBanner.setText("检测到系统刷新率设为「标准 60Hz」，会限制高刷锁定。轻触此处前往显示设置改为「智能切换」或「高」 ›");
-            tvPowerSaveBanner.setClickable(true);
-            tvPowerSaveBanner.setOnClickListener(v -> {
-                v.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK);
-                openDisplaySettings();
-            });
-            MotionKit.setVisibleAnimated(tvPowerSaveBanner, true);
+            setStatusPill("受系统 60Hz 限制", colorAmberText, colorAmberBg);
+            showHeroBanner(
+                    "检测到系统刷新率设为「标准 60Hz」，会限制高刷锁定。轻触此处前往显示设置改为「智能切换」或「高」 ›",
+                    true,
+                    v -> {
+                        v.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK);
+                        openDisplaySettings();
+                    });
+        } else if (cappedBelowTarget) {
+            boolean dcActive = (targetHz > 122 && RefreshController.isSinglePulseDcDimmingActive(this));
+            int ceilingHz = RefreshController.getSystemCeilingHz(this, targetHzF);
+            if (targetHz > 122) {
+                setStatusPill(dcActive ? "受单脉冲 DC 限制" : "受 120Hz 上限限制", colorAmberText, colorAmberBg);
+                String msg = dcActive
+                        ? "检测到已开启单脉冲 / 类 DC 调光，部分高刷屏会限制在 120Hz 上限。轻触前往显示设置调整调光或刷新率 ›"
+                        : "目标 " + targetHz + " Hz 当前受系统 120Hz 档位、单脉冲 DC 调光或游戏白名单限制。轻触前往显示设置检查 ›";
+                showHeroBanner(msg, true, v -> {
+                    v.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK);
+                    openDisplaySettings();
+                });
+            } else {
+                int shownCap = ceilingHz > 0 ? ceilingHz : liveHz;
+                setStatusPill("受系统 " + shownCap + "Hz 限制", colorAmberText, colorAmberBg);
+                showHeroBanner(
+                        "检测到系统刷新率上限为 " + shownCap + " Hz，限制了目标 " + targetHz + " Hz 锁定。轻触前往显示设置调整 ›",
+                        true,
+                        v -> {
+                            v.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK);
+                            openDisplaySettings();
+                        });
+            }
         } else if (verifyFailed) {
-            tvStatusPill.setText("未生效 · " + liveHz + "Hz");
-            tvStatusPill.setTextColor(colorAmberText);
-            tvStatusPill.setBackground(roundBg(colorAmberBg, 16, 0f, 0));
-            tvPowerSaveBanner.setText("实测仍为 " + liveHz + " Hz（目标 " + targetHz
-                    + " Hz），当前 ColorOS 版本可能限制了免权限通道。轻触复制诊断信息反馈机型 ›");
-            tvPowerSaveBanner.setClickable(true);
-            tvPowerSaveBanner.setOnClickListener(v -> {
-                v.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK);
-                copyDiagnosticReport();
-            });
-            MotionKit.setVisibleAnimated(tvPowerSaveBanner, true);
+            setStatusPill("未生效 · " + liveHz + "Hz", colorAmberText, colorAmberBg);
+            showHeroBanner(
+                    "实测仍为 " + liveHz + " Hz（目标 " + targetHz
+                            + " Hz），当前系统版本可能限制了免权限通道。轻触复制诊断信息反馈机型 ›",
+                    true,
+                    v -> {
+                        v.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK);
+                        copyDiagnosticReport();
+                    });
         } else {
             String pill = (strong ? "强锁 " : "锁定 ") + Prefs.shortRateLabel(target);
             if (zeroDropOn) {
                 pill += " · 恒定防掉帧";
-            } else if (adfrState == 3 || factoryMode == 1) {
+            } else if (hasVrr && (adfrState == 3 || factoryMode == 1)) {
                 pill += " · 防掉帧";
             }
-            tvStatusPill.setText(pill);
-            tvStatusPill.setTextColor(colorAccent);
-            tvStatusPill.setBackground(roundBg(colorAccentSoft, 16, 0f, 0));
-            tvPowerSaveBanner.setOnClickListener(null);
-            tvPowerSaveBanner.setClickable(false);
-            MotionKit.setVisibleAnimated(tvPowerSaveBanner, false);
+            setStatusPill(pill, colorAccent, colorAccentSoft);
+            if (is60HzOnlyPanel) {
+                showHeroBanner("当前屏幕硬件最高 " + displayMaxHz + " Hz，软件无法突破物理刷新率上限", false, null);
+            } else if (splitAppOverrideActive) {
+                showHeroBanner(
+                        "当前分屏应用已配置独立规则（" + Prefs.ruleBadgeLabel(activeAppRule) + "），切回该应用焦点时将按规则生效",
+                        false,
+                        null);
+            } else {
+                hideHeroBanner();
+            }
         }
 
         boolean permOk = RefreshController.hasSecureSettingsPermission(this);
         String adfrTag;
-        if (!RefreshController.hasVrrService()) {
+        if (!hasVrr) {
             adfrTag = "常规屏幕";
         } else if (zeroDropOn) {
             adfrTag = "已禁 1Hz";
@@ -1721,22 +1984,32 @@ public class MainActivity extends Activity {
             Toast.makeText(this, "请下拉控制中心点击右上角编辑，手动拖入「丝滑喵」磁贴", Toast.LENGTH_LONG).show();
             return;
         }
-        StatusBarManager sbm = getSystemService(StatusBarManager.class);
-        if (sbm == null) {
-            Toast.makeText(this, "请从下拉控制中心右上角手动添加「丝滑喵」磁贴", Toast.LENGTH_LONG).show();
-            return;
+        Api33TileHelper.requestAddTile(this);
+    }
+
+    private static final class Api33TileHelper {
+        static void requestAddTile(Activity activity) {
+            try {
+                android.app.StatusBarManager sbm = activity.getSystemService(android.app.StatusBarManager.class);
+                if (sbm == null) {
+                    Toast.makeText(activity, "请从下拉控制中心右上角手动添加「丝滑喵」磁贴", Toast.LENGTH_LONG).show();
+                    return;
+                }
+                sbm.requestAddTileService(
+                        new ComponentName(activity, RefreshTileService.class),
+                        activity.getString(R.string.tile_label),
+                        Icon.createWithResource(activity, R.drawable.ic_qs_hz),
+                        activity.getMainExecutor(),
+                        resultCode -> {
+                            if (resultCode == android.app.StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ADDED) {
+                                Toast.makeText(activity, "已添加到下拉控制中心", Toast.LENGTH_SHORT).show();
+                            } else if (resultCode == android.app.StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ALREADY_ADDED) {
+                                Toast.makeText(activity, "控制中心已添加该开关", Toast.LENGTH_SHORT).show();
+                            }
+                        });
+            } catch (Throwable t) {
+                Toast.makeText(activity, "请从下拉控制中心右上角手动添加「丝滑喵」磁贴", Toast.LENGTH_LONG).show();
+            }
         }
-        sbm.requestAddTileService(
-                new ComponentName(this, RefreshTileService.class),
-                getString(R.string.tile_label),
-                Icon.createWithResource(this, R.drawable.ic_qs_hz),
-                getMainExecutor(),
-                resultCode -> {
-                    if (resultCode == StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ADDED) {
-                        Toast.makeText(this, "已添加到下拉控制中心", Toast.LENGTH_SHORT).show();
-                    } else if (resultCode == StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ALREADY_ADDED) {
-                        Toast.makeText(this, "控制中心已添加该开关", Toast.LENGTH_SHORT).show();
-                    }
-                });
     }
 }

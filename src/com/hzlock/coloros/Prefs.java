@@ -32,6 +32,11 @@ public final class Prefs {
     private static final String KEY_DISABLE_ON_POWER_SAVE = "disable_on_power_save";
     private static final String KEY_APP_RULES_ENABLED = "app_rules_enabled";
     private static final String KEY_COMPAT_PATH = "compat_lock_path";
+    private static final String KEY_NORMAL_COMPAT_PATH = "normal_compat_lock_path";
+    private static final String KEY_DIRTY_NEARFLASH = "dirty_nearflash150";
+    private static final String KEY_DIRTY_FOD130 = "dirty_fod130";
+    private static final String KEY_DIRTY_SHIZUKU_SIM = "dirty_shizuku_sim";
+    private static final String KEY_DIRTY_SYS_SETTINGS = "dirty_sys_settings";
 
     private Prefs() {}
 
@@ -112,6 +117,55 @@ public final class Prefs {
         sp(ctx).edit().putString(KEY_COMPAT_PATH, path != null ? path : "").apply();
     }
 
+    public static String getPreferredNormalCompatPath(Context ctx) {
+        return sp(ctx).getString(KEY_NORMAL_COMPAT_PATH, "");
+    }
+
+    public static void setPreferredNormalCompatPath(Context ctx, String path) {
+        sp(ctx).edit().putString(KEY_NORMAL_COMPAT_PATH, path != null ? path : "").apply();
+    }
+
+    public static boolean isDirtyNearFlash(Context ctx) {
+        return sp(ctx).getBoolean(KEY_DIRTY_NEARFLASH, false);
+    }
+
+    public static void setDirtyNearFlash(Context ctx, boolean dirty) {
+        sp(ctx).edit().putBoolean(KEY_DIRTY_NEARFLASH, dirty).apply();
+    }
+
+    public static boolean isDirtyFod130(Context ctx) {
+        return sp(ctx).getBoolean(KEY_DIRTY_FOD130, false);
+    }
+
+    public static void setDirtyFod130(Context ctx, boolean dirty) {
+        sp(ctx).edit().putBoolean(KEY_DIRTY_FOD130, dirty).apply();
+    }
+
+    public static boolean isDirtyShizukuSim(Context ctx) {
+        return sp(ctx).getBoolean(KEY_DIRTY_SHIZUKU_SIM, false);
+    }
+
+    public static void setDirtyShizukuSim(Context ctx, boolean dirty) {
+        sp(ctx).edit().putBoolean(KEY_DIRTY_SHIZUKU_SIM, dirty).apply();
+    }
+
+    public static boolean isDirtySysSettings(Context ctx) {
+        return sp(ctx).getBoolean(KEY_DIRTY_SYS_SETTINGS, false);
+    }
+
+    public static void setDirtySysSettings(Context ctx, boolean dirty) {
+        sp(ctx).edit().putBoolean(KEY_DIRTY_SYS_SETTINGS, dirty).apply();
+    }
+
+    public static void clearAllDirtyFlags(Context ctx) {
+        sp(ctx).edit()
+                .putBoolean(KEY_DIRTY_NEARFLASH, false)
+                .putBoolean(KEY_DIRTY_FOD130, false)
+                .putBoolean(KEY_DIRTY_SHIZUKU_SIM, false)
+                .putBoolean(KEY_DIRTY_SYS_SETTINGS, false)
+                .apply();
+    }
+
     // ---- Per-App Refresh Rate Rules ----
 
     public static boolean isAppRulesEnabled(Context ctx) {
@@ -168,7 +222,7 @@ public final class Prefs {
 
     public static String ruleOptionLabel(int rateId) {
         if (rateId == RULE_FOLLOW_GLOBAL) return "跟随全局设置（默认）";
-        if (rateId == RATE_AUTO) return "系统自适应（恢复 LTPO 省电）";
+        if (rateId == RATE_AUTO) return "系统自适应（恢复默认省电调度）";
         return "锁定 " + Math.round(getHzForRateId(rateId)) + " Hz";
     }
 

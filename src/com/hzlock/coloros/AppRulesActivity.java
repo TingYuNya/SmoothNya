@@ -2,17 +2,22 @@ package com.hzlock.coloros;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.graphics.Color;
+import android.graphics.Insets;
 import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
+import android.hardware.display.DisplayManager;
+import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -21,14 +26,18 @@ import android.text.Editable;
 import android.text.TextUtils;
 import android.text.TextWatcher;
 import android.util.LruCache;
+import android.view.Display;
 import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.Window;
 import android.view.WindowInsets;
+import android.view.WindowInsetsController;
 import android.widget.BaseAdapter;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ListView;
@@ -103,6 +112,8 @@ public class AppRulesActivity extends Activity {
     private float lastFontScale = 0f;
     private int insetTopPx = 0;
     private int insetBottomPx = 0;
+    private int insetLeftPx = 0;
+    private int insetRightPx = 0;
 
     // HyperOS 2 palette
     private boolean darkMode;
@@ -124,6 +135,9 @@ public class AppRulesActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        if (Build.VERSION.SDK_INT >= 34 && !MotionKit.isReducedMotion(this)) {
+            Api34TransitionHelper.applyOpenAndClose(this);
+        }
         mountUi();
         loadInstalledAppsAsync();
     }
@@ -136,6 +150,11 @@ public class AppRulesActivity extends Activity {
         initPalette();
         configureSystemBars();
         setContentView(buildUi());
+        applySystemBarAppearance();
+        if (rootView != null) {
+            rootView.post(this::applySystemBarAppearance);
+            rootView.requestApplyInsets();
+        }
         applyResponsiveLayout(getResources().getDisplayMetrics().widthPixels, false);
         if (appsLoaded) {
             applyFilterAndSort();
@@ -146,6 +165,7 @@ public class AppRulesActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        applySystemBarAppearance();
         updateHeaderStates(false);
         if (rootView != null && rootView.getWidth() > 0) {
             applyResponsiveLayout(rootView.getWidth(), false);
@@ -155,9 +175,16 @@ public class AppRulesActivity extends Activity {
     @Override
     public void finish() {
         super.finish();
-        if (!MotionKit.isReducedMotion(this)) {
-            overridePendingTransition(R.anim.hyper_slide_in_left, R.anim.hyper_slide_out_right);
+        if (Build.VERSION.SDK_INT >= 34) {
+            Api34TransitionHelper.applyClose(this, !MotionKit.isReducedMotion(this));
+        } else if (!MotionKit.isReducedMotion(this)) {
+            applyLegacyCloseTransition();
         }
+    }
+
+    @SuppressWarnings("deprecation")
+    private void applyLegacyCloseTransition() {
+        overridePendingTransition(R.anim.hyper_slide_in_left, R.anim.hyper_slide_out_right);
     }
 
     @Override
@@ -231,18 +258,54 @@ public class AppRulesActivity extends Activity {
         }
     }
 
+    @SuppressWarnings("deprecation")
     private void configureSystemBars() {
-        getWindow().setStatusBarColor(Color.TRANSPARENT);
-        getWindow().setNavigationBarColor(Color.TRANSPARENT);
-        View decor = getWindow().getDecorView();
-        int flags = View.SYSTEM_UI_FLAG_LAYOUT_STABLE
-                | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
-                | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION;
-        if (!darkMode) {
-            flags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
-                    | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+        Window window = getWindow();
+        if (window == null) return;
+        window.setDecorFitsSystemWindows(false);
+        try {
+            if (Build.VERSION.SDK_INT < 35) {
+                window.setStatusBarContrastEnforced(false);
+            }
+            window.setNavigationBarContrastEnforced(false);
+        } catch (Throwable ignored) {}
+        applySystemBarAppearance();
+    }
+
+    private void applySystemBarAppearance() {
+        Window window = getWindow();
+        if (window == null) return;
+        WindowInsetsController controller = null;
+        try {
+            controller = window.getInsetsController();
+        } catch (Throwable ignored) {}
+        if (controller == null) {
+            View decor = window.getDecorView();
+            if (decor != null) {
+                try {
+                    controller = decor.getWindowInsetsController();
+                } catch (Throwable ignored) {}
+            }
         }
-        decor.setSystemUiVisibility(flags);
+        if (controller != null) {
+            int mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                    | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+            controller.setSystemBarsAppearance(darkMode ? 0 : mask, mask);
+        }
+    }
+
+    private Display getActiveDisplaySafe() {
+        try {
+            Display d = getDisplay();
+            if (d != null) return d;
+        } catch (Throwable ignored) {}
+        try {
+            DisplayManager dm = (DisplayManager) getSystemService(Context.DISPLAY_SERVICE);
+            if (dm != null) {
+                return dm.getDisplay(Display.DEFAULT_DISPLAY);
+            }
+        } catch (Throwable ignored) {}
+        return null;
     }
 
     private int dp(int v) {
@@ -364,8 +427,12 @@ public class AppRulesActivity extends Activity {
         listView.setAdapter(adapter);
 
         rootView.setOnApplyWindowInsetsListener((v, insets) -> {
-            insetTopPx = insets.getInsets(WindowInsets.Type.statusBars()).top;
-            insetBottomPx = insets.getInsets(WindowInsets.Type.navigationBars()).bottom;
+            Insets safe = insets.getInsets(
+                    WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+            insetTopPx = safe.top;
+            insetBottomPx = safe.bottom;
+            insetLeftPx = safe.left;
+            insetRightPx = safe.right;
             topBarWrap.setPadding(0, insetTopPx, 0, 0);
             int w = rootView.getWidth() > 0
                     ? rootView.getWidth()
@@ -389,15 +456,18 @@ public class AppRulesActivity extends Activity {
     private void applyResponsiveLayout(int liveWidthPx, boolean animate) {
         if (listView == null || topBar == null || liveWidthPx <= 0) return;
         lastAppliedWidthPx = liveWidthPx;
-        float widthDp = liveWidthPx / getResources().getDisplayMetrics().density;
+        int safeWidthPx = Math.max(1, liveWidthPx - insetLeftPx - insetRightPx);
+        float widthDp = safeWidthPx / getResources().getDisplayMetrics().density;
 
         boolean nowWide = widthDp >= 600f;
         int minPad = widthDp < 360f ? dp(12) : (nowWide ? dp(24) : dp(16));
-        int maxColPx = nowWide ? dp(740) : liveWidthPx;
-        int sidePad = Math.max(minPad, (liveWidthPx - maxColPx) / 2);
+        int maxColPx = nowWide ? dp(740) : safeWidthPx;
+        int sidePad = Math.max(minPad, (safeWidthPx - maxColPx) / 2);
+        int leftPad = insetLeftPx + sidePad;
+        int rightPad = insetRightPx + sidePad;
 
-        listView.setPadding(sidePad, dp(4), sidePad, insetBottomPx + dp(28));
-        topBar.setPadding(Math.max(dp(6), sidePad - dp(6)), dp(4), sidePad, dp(4));
+        listView.setPadding(leftPad, dp(4), rightPad, insetBottomPx + dp(28));
+        topBar.setPadding(Math.max(insetLeftPx + dp(6), leftPad - dp(6)), dp(4), rightPad, dp(4));
 
         if (animate && nowWide != lastWasWide) {
             MotionKit.animateFoldOrResizeSettle(new View[]{listView}, this);
@@ -535,7 +605,12 @@ public class AppRulesActivity extends Activity {
         sbLp.bottomMargin = dp(10);
         header.addView(etSearch, sbLp);
 
-        // 3. Filter Chips Row
+        // 3. Filter Chips Row (horizontally scrollable so <340dp screens & large fontScale never clip)
+        HorizontalScrollView chipsScroll = new HorizontalScrollView(this);
+        chipsScroll.setHorizontalScrollBarEnabled(false);
+        chipsScroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        chipsScroll.setFillViewport(false);
+
         LinearLayout chipsRow = new LinearLayout(this);
         chipsRow.setOrientation(LinearLayout.HORIZONTAL);
         chipsRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -567,11 +642,13 @@ public class AppRulesActivity extends Activity {
         chipsRow.addView(chipConfigured, c2);
 
         chipsRow.addView(chipSystem);
+        chipsScroll.addView(chipsRow, new HorizontalScrollView.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         LinearLayout.LayoutParams crLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         crLp.bottomMargin = dp(12);
-        header.addView(chipsRow, crLp);
+        header.addView(chipsScroll, crLp);
 
         TextView tvSec = new TextView(this);
         tvSec.setText("应用列表（轻触配置独立刷新率）");
@@ -657,6 +734,7 @@ public class AppRulesActivity extends Activity {
         TextView tv = new TextView(this);
         tv.setText(text);
         tv.setTextSize(12.5f);
+        tv.setSingleLine(true);
         tv.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         tv.setPadding(dp(13), dp(7), dp(13), dp(7));
         tv.setClickable(true);
@@ -707,7 +785,11 @@ public class AppRulesActivity extends Activity {
             } else {
                 tvServiceStatus.setText("去开启");
                 tvServiceStatus.setTextColor(colorAmber);
-                tvServiceDesc.setText("请在系统无障碍「已下载的应用」中开启「丝滑喵 · 分应用刷新率」");
+                if (Build.VERSION.SDK_INT >= 33 && !ShizukuBridge.isPermissionGranted()) {
+                    tvServiceDesc.setText("请在无障碍「已下载的应用」中开启（若开关变灰，需先在应用信息右上角「⋮」允许受限设置）");
+                } else {
+                    tvServiceDesc.setText("请在系统无障碍「已下载的应用」中开启「丝滑喵 · 分应用刷新率」");
+                }
             }
         }
         int clearVis = count > 0 ? View.VISIBLE : View.GONE;
@@ -719,15 +801,53 @@ public class AppRulesActivity extends Activity {
         if (ShizukuBridge.isPermissionGranted()) {
             ShizukuBridge.runShellCommandAsync(
                     "appops set " + getPackageName() + " ACCESS_RESTRICTED_SETTINGS allow",
-                    null);
+                    () -> {
+                        if (!isFinishing() && !isDestroyed()) {
+                            launchAccessibilitySettings(false);
+                        }
+                    });
+            return;
         }
+        boolean running = AppRuleAccessibilityService.isRunning()
+                || AppRuleAccessibilityService.isEnabledInSettings(this);
+        if (Build.VERSION.SDK_INT >= 33 && !running) {
+            new AlertDialog.Builder(this)
+                    .setTitle("开启前台应用监听")
+                    .setMessage("请在系统无障碍 →「已下载的应用」中开启「丝滑喵 · 分应用刷新率」。\n\n"
+                            + "Android 13+ 侧载安装若提示「受限设置」且开关呈灰色：\n"
+                            + "请先点击下方「打开应用信息」→ 右上角三点「⋮」→「允许受限设置」，再返回开启无障碍。")
+                    .setPositiveButton("前往无障碍设置", (d, w) -> launchAccessibilitySettings(true))
+                    .setNeutralButton("打开应用信息", (d, w) -> openAppInfoSettings())
+                    .setNegativeButton("取消", null)
+                    .show();
+            return;
+        }
+        launchAccessibilitySettings(Build.VERSION.SDK_INT >= 33);
+    }
+
+    private void launchAccessibilitySettings(boolean showRestrictedHint) {
         try {
             Intent intent = new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS);
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             startActivity(intent);
-            Toast.makeText(this, "请在「已下载的应用」中开启「丝滑喵 · 分应用刷新率」", Toast.LENGTH_LONG).show();
+            String hint = showRestrictedHint
+                    ? "请在「已下载的应用」中开启「丝滑喵」；若开关变灰，请先在应用信息 → 右上角三点允许受限设置"
+                    : "请在「已下载的应用」中开启「丝滑喵 · 分应用刷新率」";
+            Toast.makeText(this, hint, Toast.LENGTH_LONG).show();
         } catch (Throwable t) {
             Toast.makeText(this, "无法打开无障碍设置：" + t.getMessage(), Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void openAppInfoSettings() {
+        try {
+            Intent intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.parse("package:" + getPackageName()));
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(intent);
+            Toast.makeText(this, "请点击右上角三点「⋮」→「允许受限设置」，再返回开启无障碍", Toast.LENGTH_LONG).show();
+        } catch (Throwable t) {
+            Toast.makeText(this, "无法打开应用信息：" + t.getMessage(), Toast.LENGTH_SHORT).show();
         }
     }
 
@@ -819,17 +939,20 @@ public class AppRulesActivity extends Activity {
     }
 
     private void showRulePickerDialog(final AppEntry entry) {
-        int[] hwIds = DeviceProfile.getSelectableRateIds(this, getDisplay());
+        int[] hwIds = DeviceProfile.getSelectableRateIds(this, getActiveDisplaySafe());
         List<Integer> optIds = new ArrayList<>(hwIds.length + 1);
         optIds.add(Prefs.RULE_FOLLOW_GLOBAL);
         for (int id : hwIds) {
             optIds.add(id);
         }
+        boolean hasVrr = RefreshController.hasVrrService();
         String[] labels = new String[optIds.size()];
         int checkedIdx = 0;
         for (int i = 0; i < optIds.size(); i++) {
             int id = optIds.get(i);
-            labels[i] = Prefs.ruleOptionLabel(id);
+            labels[i] = (id == Prefs.RATE_AUTO && !hasVrr)
+                    ? "系统自适应（恢复默认调度）"
+                    : Prefs.ruleOptionLabel(id);
             if (id == entry.ruleRateId) {
                 checkedIdx = i;
             }
@@ -992,6 +1115,34 @@ public class AppRulesActivity extends Activity {
             });
 
             return convertView;
+        }
+    }
+
+    private static final class Api34TransitionHelper {
+        static void applyOpenAndClose(Activity activity) {
+            try {
+                activity.overrideActivityTransition(
+                        Activity.OVERRIDE_TRANSITION_OPEN,
+                        R.anim.hyper_slide_in_right,
+                        R.anim.hyper_slide_out_left);
+                activity.overrideActivityTransition(
+                        Activity.OVERRIDE_TRANSITION_CLOSE,
+                        R.anim.hyper_slide_in_left,
+                        R.anim.hyper_slide_out_right);
+            } catch (Throwable ignored) {}
+        }
+
+        static void applyClose(Activity activity, boolean animate) {
+            try {
+                if (animate) {
+                    activity.overrideActivityTransition(
+                            Activity.OVERRIDE_TRANSITION_CLOSE,
+                            R.anim.hyper_slide_in_left,
+                            R.anim.hyper_slide_out_right);
+                } else {
+                    activity.clearOverrideActivityTransition(Activity.OVERRIDE_TRANSITION_CLOSE);
+                }
+            } catch (Throwable ignored) {}
         }
     }
 }

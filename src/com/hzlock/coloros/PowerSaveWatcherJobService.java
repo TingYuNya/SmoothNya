@@ -14,6 +14,7 @@ public class PowerSaveWatcherJobService extends JobService {
     private static final int JOB_ID = 1042;
     public static final String KEY_LOW_POWER = "low_power";
     public static final String KEY_SUPER_POWER_SAVE = "super_powersave_mode_state";
+    public static final String KEY_OPLUS_POWER_SAVE = "oplus_power_save_mode";
 
     public static void syncSchedule(Context ctx) {
         syncSchedule(ctx, false);
@@ -39,6 +40,8 @@ public class PowerSaveWatcherJobService extends JobService {
                             Settings.Global.getUriFor(KEY_LOW_POWER), 0))
                     .addTriggerContentUri(new JobInfo.TriggerContentUri(
                             Settings.System.getUriFor(KEY_SUPER_POWER_SAVE), 0))
+                    .addTriggerContentUri(new JobInfo.TriggerContentUri(
+                            Settings.Global.getUriFor(KEY_OPLUS_POWER_SAVE), 0))
                     .setTriggerContentUpdateDelay(0)
                     .setTriggerContentMaxDelay(400)
                     .build();
@@ -54,7 +57,8 @@ public class PowerSaveWatcherJobService extends JobService {
     @Override
     public boolean onStartJob(JobParameters params) {
         try {
-            if (Prefs.isDisableOnPowerSave(this) && Prefs.getTargetRateId(this) != Prefs.RATE_AUTO) {
+            if (Prefs.isDisableOnPowerSave(this)
+                    && RefreshController.resolveEffectiveTargetRateId(this) != Prefs.RATE_AUTO) {
                 RefreshController.ApplyResult r = RefreshController.applyCurrent(this);
                 Log.i(TAG, "Power-save state changed -> " + r.message);
             } else {
