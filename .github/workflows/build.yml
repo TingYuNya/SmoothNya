@@ -51,12 +51,12 @@ jobs:
         run: |
           chmod +x ./build.sh
           if [[ -n "$SIGNING_KEYSTORE_B64" ]]; then
-            echo "$SIGNING_KEYSTORE_B64" | base64 --decode > /tmp/release.keystore
+            printf '%s' "$SIGNING_KEYSTORE_B64" | tr -d '[:space:]' | base64 --decode > /tmp/release.keystore
             chmod 600 /tmp/release.keystore
             export KEYSTORE_PATH=/tmp/release.keystore
-            export KEYSTORE_PASS="$SIGNING_KEYSTORE_PASS"
-            export KEY_ALIAS="$SIGNING_KEY_ALIAS"
-            export KEY_PASS="$SIGNING_KEY_PASS"
+            export KEYSTORE_PASS="$(printf '%s' "$SIGNING_KEYSTORE_PASS" | tr -d '\r\n')"
+            export KEY_ALIAS="$(printf '%s' "$SIGNING_KEY_ALIAS" | tr -d '\r\n')"
+            export KEY_PASS="$(printf '%s' "$SIGNING_KEY_PASS" | tr -d '\r\n')"
             trap 'rm -f /tmp/release.keystore' EXIT
             echo "Signing with persistent repository release keystore."
           else
