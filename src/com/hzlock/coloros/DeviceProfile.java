@@ -183,7 +183,21 @@ public final class DeviceProfile {
         return false;
     }
 
+    public static boolean isLikelyFoldable() {
+        String name = (getDeviceDisplayName() + " " + Build.MODEL + " " + Build.DEVICE).toLowerCase(Locale.US);
+        if (name.contains("find n") || name.contains("open") || name.contains("fold") || name.contains("flip")) {
+            return true;
+        }
+        String prop = getSystemProperty("ro.oplus.display.foldable");
+        return "1".equals(prop) || "true".equalsIgnoreCase(prop);
+    }
+
     public static String describeScreenFormFactor(Context ctx, Display display) {
+        return describeScreenFormFactor(ctx, display, false);
+    }
+
+    public static String describeScreenFormFactor(Context ctx, Display display, boolean inMultiWindow) {
+        if (inMultiWindow) return "分屏 / 小窗";
         if (display == null) return "主屏";
         Display.Mode mode = display.getMode();
         int w = mode.getPhysicalWidth();
@@ -200,12 +214,13 @@ public final class DeviceProfile {
                 multiDisplay = dm.getDisplays().length > 1;
             }
         } catch (Throwable ignored) {}
+        boolean foldable = multiDisplay || isLikelyFoldable();
 
-        if (ratio >= 0.72f && minPx >= 1800) {
-            return multiDisplay ? "内屏展开" : (swDp >= 650 ? "平板大屏" : "内屏展开");
+        if (ratio >= 0.72f && minPx >= 1700) {
+            return foldable ? "折叠屏内屏" : "平板大屏";
         }
-        if (multiDisplay) {
-            return "外屏折叠";
+        if (foldable) {
+            return "折叠屏外屏";
         }
         if (swDp >= 600) {
             return "平板大屏";

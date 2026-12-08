@@ -62,7 +62,7 @@
 - **省电模式下禁用高刷（可选）**：通过系统原生 `JobScheduler` 的 `TriggerContentUri` 监听普通省电（`low_power`）与超级省电（`super_powersave_mode_state`），**零常驻通知、低开销**；进入省电自动暂停高刷并恢复 LTPO，退出省电自动恢复原锁定档位。
 - **下拉控制中心磁贴**：配备猫耳耳机主题控制中心图标，支持「一键开关自动与锁定」或「循环切档」两种单击行为；长按磁贴可直达设置页。
 - **开机自动恢复**：重启后按上次选定档位自动重新锁定，基础锁帧无需重新连接电脑。
-- **极简澎湃设置风格 UI**：采用浅灰底无框分组卡片、日夜间 OLED 纯黑自适应、滚动折叠顶栏与自绘弹性药丸开关，零第三方 SDK、零联网权限。
+- **多端自适应与极简澎湃风格 UI**：实时响应窗口尺寸变化，自动在直板手机 / 折叠屏外屏单栏、折叠屏展开 / 平板双栏以及窄分屏小窗间平滑切换，带指数减速曲线动效与减弱动态效果兼容；日夜间 OLED 纯黑自适应，零第三方 SDK、零联网权限。
 
 ---
 
@@ -129,9 +129,10 @@ powershell -ExecutionPolicy Bypass -File .\build.ps1
 ├── res/                                        # 自适应矢量图标、控制中心磁贴图标、主题与中英资源
 └── src/
     ├── com/hzlock/coloros/
-    │   ├── MainActivity.java                   # 主设置界面与实时刷新率监测
+    │   ├── MainActivity.java                   # 主设置界面、多端单/双栏自适应与实时刷新率监测
     │   ├── AppRulesActivity.java               # 分应用刷新率规则管理界面
     │   ├── AppRuleAccessibilityService.java    # 零轮询前台应用切换监听服务
+    │   ├── MotionKit.java                      # 指数减速动效、折合平滑过渡与减弱动态效果支持
     │   ├── HyperSwitch.java                    # 自绘弹性动画药丸开关
     │   ├── DeviceProfile.java                  # 全系机型、ROM 与硬件刷新率自动识别
     │   ├── RefreshController.java              # 跨版本 Oplus 锁帧、分应用调度与 ADFR 核心

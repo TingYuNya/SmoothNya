@@ -46,7 +46,7 @@ import java.util.concurrent.Executors;
 
 /**
  * Xiaomi HyperOS 2 styled Per-App Refresh Rate Rules manager.
- * Uses a single ListView with header controls and ViewHolder recycling for smooth 120 FPS scrolling.
+ * Live responsive across phones, foldables (outer <-> inner), tablets, and split-screen windows.
  */
 public class AppRulesActivity extends Activity {
 
@@ -80,6 +80,9 @@ public class AppRulesActivity extends Activity {
     private String searchQuery = "";
     private boolean appsLoaded = false;
 
+    private LinearLayout rootView;
+    private LinearLayout topBarWrap;
+    private LinearLayout topBar;
     private TextView tvRuleCountPill;
     private HyperSwitch swEnableRules;
     private TextView tvServiceStatus;
@@ -92,6 +95,14 @@ public class AppRulesActivity extends Activity {
     private TextView tvEmptyHint;
     private ListView listView;
     private AppListAdapter adapter;
+
+    // Responsive state
+    private int lastAppliedWidthPx = -1;
+    private boolean lastWasWide = false;
+    private float lastDensity = 0f;
+    private float lastFontScale = 0f;
+    private int insetTopPx = 0;
+    private int insetBottomPx = 0;
 
     // HyperOS 2 palette
     private boolean darkMode;
@@ -113,16 +124,40 @@ public class AppRulesActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        mountUi();
+        loadInstalledAppsAsync();
+    }
+
+    private void mountUi() {
+        lastDensity = getResources().getDisplayMetrics().density;
+        lastFontScale = getResources().getConfiguration().fontScale;
+        lastAppliedWidthPx = -1;
+
         initPalette();
         configureSystemBars();
         setContentView(buildUi());
-        loadInstalledAppsAsync();
+        applyResponsiveLayout(getResources().getDisplayMetrics().widthPixels, false);
+        if (appsLoaded) {
+            applyFilterAndSort();
+        }
+        updateHeaderStates(false);
     }
 
     @Override
     protected void onResume() {
         super.onResume();
-        updateHeaderStates();
+        updateHeaderStates(false);
+        if (rootView != null && rootView.getWidth() > 0) {
+            applyResponsiveLayout(rootView.getWidth(), false);
+        }
+    }
+
+    @Override
+    public void finish() {
+        super.finish();
+        if (!MotionKit.isReducedMotion(this)) {
+            overridePendingTransition(R.anim.hyper_slide_in_left, R.anim.hyper_slide_out_right);
+        }
     }
 
     @Override
@@ -135,12 +170,28 @@ public class AppRulesActivity extends Activity {
     public void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
         boolean nowDark = (newConfig.uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
-        if (nowDark != darkMode) {
-            initPalette();
-            configureSystemBars();
-            setContentView(buildUi());
-            applyFilterAndSort();
-            updateHeaderStates();
+        float nowDensity = getResources().getDisplayMetrics().density;
+        float nowFontScale = newConfig.fontScale;
+        if (nowDark != darkMode
+                || Math.abs(nowDensity - lastDensity) > 0.01f
+                || Math.abs(nowFontScale - lastFontScale) > 0.01f) {
+            mountUi();
+            if (rootView != null) {
+                rootView.post(() -> {
+                    if (rootView != null && rootView.getWidth() > 0) {
+                        applyResponsiveLayout(rootView.getWidth(), true);
+                    }
+                });
+            }
+        } else if (rootView != null) {
+            rootView.post(() -> {
+                if (rootView != null) {
+                    int w = rootView.getWidth() > 0
+                            ? rootView.getWidth()
+                            : getResources().getDisplayMetrics().widthPixels;
+                    applyResponsiveLayout(w, true);
+                }
+            });
         }
     }
 
@@ -241,33 +292,28 @@ public class AppRulesActivity extends Activity {
     }
 
     private View buildUi() {
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(colorBg);
+        rootView = new LinearLayout(this);
+        rootView.setOrientation(LinearLayout.VERTICAL);
+        rootView.setBackgroundColor(colorBg);
 
-        int screenWidthPx = getResources().getDisplayMetrics().widthPixels;
-        int maxColPx = dp(560);
-        boolean wide = screenWidthPx > maxColPx;
-
-        // Pinned HyperOS Top Bar with Back Arrow
-        LinearLayout topBarWrap = new LinearLayout(this);
+        // Pinned HyperOS Top Bar (ALWAYS MATCH_PARENT; horizontal centering via live symmetric padding)
+        topBarWrap = new LinearLayout(this);
         topBarWrap.setOrientation(LinearLayout.VERTICAL);
         topBarWrap.setBackgroundColor(colorBg);
 
-        LinearLayout topBar = new LinearLayout(this);
+        topBar = new LinearLayout(this);
         topBar.setOrientation(LinearLayout.HORIZONTAL);
         topBar.setGravity(Gravity.CENTER_VERTICAL);
         topBar.setPadding(dp(10), dp(4), dp(16), dp(4));
-        LinearLayout.LayoutParams tbLp = new LinearLayout.LayoutParams(
-                wide ? maxColPx : ViewGroup.LayoutParams.MATCH_PARENT, dp(50));
-        if (wide) tbLp.gravity = Gravity.CENTER_HORIZONTAL;
-        topBar.setLayoutParams(tbLp);
+        topBar.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(50)));
 
         FrameLayout backBtn = new FrameLayout(this);
         backBtn.setLayoutParams(new LinearLayout.LayoutParams(dp(40), dp(40)));
         backBtn.setBackground(roundBg(Color.TRANSPARENT, 20));
         backBtn.setClickable(true);
         backBtn.setFocusable(true);
+        MotionKit.attachPressFeedback(backBtn, 0.90f);
         backBtn.setOnClickListener(v -> finish());
         ImageView ivBack = new ImageView(this);
         ivBack.setImageResource(R.drawable.ic_hyper_back);
@@ -278,11 +324,14 @@ public class AppRulesActivity extends Activity {
         TextView tvTitle = new TextView(this);
         tvTitle.setText("分应用刷新率规则");
         tvTitle.setTextSize(18);
+        tvTitle.setMaxLines(1);
+        tvTitle.setEllipsize(TextUtils.TruncateAt.END);
         tvTitle.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         tvTitle.setTextColor(colorTextPrimary);
         LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         titleLp.leftMargin = dp(4);
+        titleLp.rightMargin = dp(8);
         topBar.addView(tvTitle, titleLp);
 
         tvRuleCountPill = new TextView(this);
@@ -295,13 +344,9 @@ public class AppRulesActivity extends Activity {
         topBar.addView(tvRuleCountPill);
 
         topBarWrap.addView(topBar);
-        root.addView(topBarWrap);
+        rootView.addView(topBarWrap);
 
-        // Centered column container for ListView (handles tablets & unfolded screens gracefully)
-        FrameLayout listContainer = new FrameLayout(this);
-        root.addView(listContainer, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
-
+        // Full-width ListView centered purely via live symmetric horizontal padding (NEVER overflows on fold!)
         listView = new ListView(this);
         listView.setBackgroundColor(colorBg);
         listView.setDivider(null);
@@ -310,28 +355,54 @@ public class AppRulesActivity extends Activity {
         listView.setClipToPadding(false);
         listView.setVerticalScrollBarEnabled(false);
         listView.setPadding(dp(16), dp(4), dp(16), dp(28));
-
-        FrameLayout.LayoutParams lvLp = new FrameLayout.LayoutParams(
-                wide ? maxColPx : ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                Gravity.CENTER_HORIZONTAL);
-        listContainer.addView(listView, lvLp);
+        rootView.addView(listView, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
         listView.addHeaderView(buildHeaderView(), null, false);
         listView.addFooterView(buildFooterView(), null, false);
         adapter = new AppListAdapter();
         listView.setAdapter(adapter);
 
-        root.setOnApplyWindowInsetsListener((v, insets) -> {
-            int top = insets.getInsets(WindowInsets.Type.statusBars()).top;
-            int bottom = insets.getInsets(WindowInsets.Type.navigationBars()).bottom;
-            topBarWrap.setPadding(0, top, 0, 0);
-            listView.setPadding(dp(16), dp(4), dp(16), bottom + dp(28));
+        rootView.setOnApplyWindowInsetsListener((v, insets) -> {
+            insetTopPx = insets.getInsets(WindowInsets.Type.statusBars()).top;
+            insetBottomPx = insets.getInsets(WindowInsets.Type.navigationBars()).bottom;
+            topBarWrap.setPadding(0, insetTopPx, 0, 0);
+            int w = rootView.getWidth() > 0
+                    ? rootView.getWidth()
+                    : getResources().getDisplayMetrics().widthPixels;
+            applyResponsiveLayout(w, false);
             return insets;
         });
 
-        updateHeaderStates();
-        return root;
+        rootView.addOnLayoutChangeListener((v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
+            int newW = right - left;
+            int oldW = oldRight - oldLeft;
+            if (newW > 0 && newW != lastAppliedWidthPx) {
+                boolean animate = (oldW > 0 && Math.abs(newW - oldW) > dp(40));
+                rootView.post(() -> applyResponsiveLayout(newW, animate));
+            }
+        });
+
+        return rootView;
+    }
+
+    private void applyResponsiveLayout(int liveWidthPx, boolean animate) {
+        if (listView == null || topBar == null || liveWidthPx <= 0) return;
+        lastAppliedWidthPx = liveWidthPx;
+        float widthDp = liveWidthPx / getResources().getDisplayMetrics().density;
+
+        boolean nowWide = widthDp >= 600f;
+        int minPad = widthDp < 360f ? dp(12) : (nowWide ? dp(24) : dp(16));
+        int maxColPx = nowWide ? dp(740) : liveWidthPx;
+        int sidePad = Math.max(minPad, (liveWidthPx - maxColPx) / 2);
+
+        listView.setPadding(sidePad, dp(4), sidePad, insetBottomPx + dp(28));
+        topBar.setPadding(Math.max(dp(6), sidePad - dp(6)), dp(4), sidePad, dp(4));
+
+        if (animate && nowWide != lastWasWide) {
+            MotionKit.animateFoldOrResizeSettle(new View[]{listView}, this);
+        }
+        lastWasWide = nowWide;
     }
 
     private View buildHeaderView() {
@@ -343,7 +414,6 @@ public class AppRulesActivity extends Activity {
         ctrlCard.setOrientation(LinearLayout.VERTICAL);
         ctrlCard.setBackground(roundBg(colorCard, 20));
 
-        // Row 1: Enable Per-App Rules
         swEnableRules = new HyperSwitch(this);
         swEnableRules.setTheme(darkMode, colorAccent);
         swEnableRules.setChecked(Prefs.isAppRulesEnabled(this), false);
@@ -351,7 +421,7 @@ public class AppRulesActivity extends Activity {
             Prefs.setAppRulesEnabled(this, checked);
             RefreshController.resetAppliedCache();
             RefreshController.applyCurrent(this);
-            updateHeaderStates();
+            updateHeaderStates(false);
         });
         ctrlCard.addView(createSwitchRow(
                 "启用分应用规则",
@@ -359,7 +429,6 @@ public class AppRulesActivity extends Activity {
                 swEnableRules, true, false));
         ctrlCard.addView(createDivider(18));
 
-        // Row 2: Accessibility Service status
         LinearLayout svcRow = new LinearLayout(this);
         svcRow.setOrientation(LinearLayout.HORIZONTAL);
         svcRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -412,7 +481,6 @@ public class AppRulesActivity extends Activity {
         svcRow.addView(ivArrow);
         ctrlCard.addView(svcRow);
 
-        // Row 3: Clear All Rules (shown only when count > 0)
         clearRulesDivider = createDivider(18);
         ctrlCard.addView(clearRulesDivider);
 
@@ -505,7 +573,6 @@ public class AppRulesActivity extends Activity {
         crLp.bottomMargin = dp(12);
         header.addView(chipsRow, crLp);
 
-        // Section Label
         TextView tvSec = new TextView(this);
         tvSec.setText("应用列表（轻触配置独立刷新率）");
         tvSec.setTextSize(12.5f);
@@ -591,9 +658,10 @@ public class AppRulesActivity extends Activity {
         tv.setText(text);
         tv.setTextSize(12.5f);
         tv.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        tv.setPadding(dp(14), dp(7), dp(14), dp(7));
+        tv.setPadding(dp(13), dp(7), dp(13), dp(7));
         tv.setClickable(true);
         tv.setFocusable(true);
+        MotionKit.attachPressFeedback(tv, 0.94f);
         tv.setOnClickListener(v -> {
             v.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK);
             onClick.onClick(v);
@@ -618,10 +686,13 @@ public class AppRulesActivity extends Activity {
         }
     }
 
-    private void updateHeaderStates() {
+    private void updateHeaderStates(boolean animatePill) {
         int count = Prefs.getAppRuleCount(this);
         if (tvRuleCountPill != null) {
             tvRuleCountPill.setText(count + " 条规则");
+            if (animatePill) {
+                MotionKit.animatePop(tvRuleCountPill);
+            }
         }
         if (chipConfigured != null) {
             chipConfigured.setText(count > 0 ? ("已设规则 (" + count + ")") : "已设规则");
@@ -645,7 +716,6 @@ public class AppRulesActivity extends Activity {
     }
 
     private void openAccessibilitySettings() {
-        // If Shizuku is granted, preemptively allow restricted settings so Android 13-17 never blocks sideloaded toggle
         if (ShizukuBridge.isPermissionGranted()) {
             ShizukuBridge.runShellCommandAsync(
                     "appops set " + getPackageName() + " ACCESS_RESTRICTED_SETTINGS allow",
@@ -673,7 +743,7 @@ public class AppRulesActivity extends Activity {
                     }
                     RefreshController.resetAppliedCache();
                     RefreshController.applyCurrent(this);
-                    updateHeaderStates();
+                    updateHeaderStates(true);
                     applyFilterAndSort();
                     Toast.makeText(this, "已清空全部应用规则", Toast.LENGTH_SHORT).show();
                 })
@@ -691,7 +761,6 @@ public class AppRulesActivity extends Activity {
                 if (myPkg.equals(ai.packageName)) continue;
                 boolean isSys = (ai.flags & ApplicationInfo.FLAG_SYSTEM) != 0
                         && (ai.flags & ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) == 0;
-                // Keep launchable system apps or any app with an active rule; skip headless non-launchable framework stubs
                 boolean hasLaunch = pm.getLaunchIntentForPackage(ai.packageName) != null;
                 int rule = rules.containsKey(ai.packageName) ? rules.get(ai.packageName) : Prefs.RULE_FOLLOW_GLOBAL;
                 if (!hasLaunch && rule == Prefs.RULE_FOLLOW_GLOBAL) continue;
@@ -705,7 +774,7 @@ public class AppRulesActivity extends Activity {
                 allApps.addAll(loaded);
                 appsLoaded = true;
                 applyFilterAndSort();
-                updateHeaderStates();
+                updateHeaderStates(false);
             });
         });
     }
@@ -751,7 +820,6 @@ public class AppRulesActivity extends Activity {
 
     private void showRulePickerDialog(final AppEntry entry) {
         int[] hwIds = DeviceProfile.getSelectableRateIds(this, getDisplay());
-        // Build option IDs: [RULE_FOLLOW_GLOBAL, RATE_AUTO, ...hardware rates]
         List<Integer> optIds = new ArrayList<>(hwIds.length + 1);
         optIds.add(Prefs.RULE_FOLLOW_GLOBAL);
         for (int id : hwIds) {
@@ -774,7 +842,7 @@ public class AppRulesActivity extends Activity {
                     entry.ruleRateId = chosen;
                     Prefs.setAppRule(this, entry.packageName, chosen);
                     RefreshController.resetAppliedCache();
-                    updateHeaderStates();
+                    updateHeaderStates(true);
                     applyFilterAndSort();
                     dialog.dismiss();
                     String msg = (chosen == Prefs.RULE_FOLLOW_GLOBAL)
@@ -894,7 +962,6 @@ public class AppRulesActivity extends Activity {
                 vh.tvBadge.setBackground(roundBg(colorAccentSoft, 12));
             }
 
-            // Lazy async icon loading with memory LRU cache
             Drawable cached = iconCache.get(entry.packageName);
             if (cached != null) {
                 vh.ivIcon.setImageDrawable(cached);

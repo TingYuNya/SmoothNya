@@ -25,10 +25,10 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.PowerManager;
 import android.provider.Settings;
+import android.text.TextUtils;
 import android.view.Display;
 import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
-import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewOutlineProvider;
@@ -47,11 +47,39 @@ public class MainActivity extends Activity {
     private static final String GITHUB_REPO_URL = "https://github.com/TingYuNya/SmoothNya";
     private static final String AUTHOR_NAME = "TingYuNya";
 
+    // Responsive width tier constants
+    private static final int TIER_NONE = -1;
+    private static final int TIER_ULTRA_COMPACT = 0; // < 360dp (narrow split-screen / floating window)
+    private static final int TIER_COMPACT = 1;       // 360..599dp (phone / folded cover screen)
+    private static final int TIER_UNFOLDED = 2;      // 600..839dp (unfolded foldable / compact tablet -> 2-pane)
+    private static final int TIER_EXPANDED = 3;      // >= 840dp (tablet landscape / desktop -> wide 2-pane)
+
     private DisplayManager displayManager;
     private final Handler handler = new Handler(Looper.getMainLooper());
 
+    // Root & responsive layout containers
+    private LinearLayout rootView;
+    private LinearLayout topBarWrap;
+    private LinearLayout topBar;
+    private ScrollView scrollView;
+    private LinearLayout contentContainer;
+    private LinearLayout pageHeaderBlock;
+    private LinearLayout paneRow;
+    private LinearLayout leftPane;
+    private LinearLayout rightPane;
+
+    // Semantic section blocks reparented cleanly between 1-pane and 2-pane modes
+    private LinearLayout secHero;
+    private LinearLayout secModes;
+    private LinearLayout secStrategy;
+    private LinearLayout secAuto;
+    private LinearLayout secAbout;
+    private TextView tvTip;
+
     private TextView tvTopBarTitle;
     private TextView tvTopBarHz;
+    private TextView tvLargeTitle;
+    private TextView tvSub;
     private TextView tvLiveHz;
     private TextView tvStatusPill;
     private TextView tvDisplayVal;
@@ -94,6 +122,15 @@ public class MainActivity extends Activity {
     private int colorAmberText;
 
     private boolean powerReceiversRegistered = false;
+    private boolean initialEntrancePlayed = false;
+    private int currentLayoutTier = TIER_NONE;
+    private int lastAppliedWidthPx = -1;
+    private float lastDensity = 0f;
+    private float lastFontScale = 0f;
+    private int insetTopPx = 0;
+    private int insetBottomPx = 0;
+    private int lastDisplayedHz = -1;
+    private int lastSelectedRateId = -999;
 
     private final Runnable ticker = new Runnable() {
         @Override
@@ -152,13 +189,36 @@ public class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
         displayManager = (DisplayManager) getSystemService(Context.DISPLAY_SERVICE);
         PowerSaveWatcherJobService.syncSchedule(this);
+        mountUi(true);
+        ShizukuBridge.addListener(shizukuListener);
+    }
+
+    private void mountUi(boolean playEntrance) {
+        lastDensity = getResources().getDisplayMetrics().density;
+        lastFontScale = getResources().getConfiguration().fontScale;
+        currentLayoutTier = TIER_NONE;
+        lastAppliedWidthPx = -1;
+        lastSelectedRateId = -999;
+        lastDisplayedHz = -1;
+
         initPalette();
         configureSystemBars();
         setContentView(buildUi());
-        ShizukuBridge.addListener(shizukuListener);
         rebuildRateGridIfNeeded(true);
         syncControlsFromPrefs();
+        updateShizukuRowStatus();
+        updateAppRulesRowStatus();
         updateLiveDisplayReadout();
+
+        int initW = getResources().getDisplayMetrics().widthPixels;
+        applyResponsiveLayout(initW, false);
+
+        if (playEntrance && !initialEntrancePlayed) {
+            initialEntrancePlayed = true;
+            MotionKit.animateInitialEntrance(
+                    new View[]{pageHeaderBlock, secHero, secModes, secStrategy, secAuto, secAbout},
+                    this);
+        }
     }
 
     @Override
@@ -180,6 +240,9 @@ public class MainActivity extends Activity {
         updateShizukuRowStatus();
         updateAppRulesRowStatus();
         updateLiveDisplayReadout();
+        if (rootView != null && rootView.getWidth() > 0) {
+            applyResponsiveLayout(rootView.getWidth(), false);
+        }
         handler.removeCallbacks(ticker);
         handler.post(ticker);
     }
@@ -195,23 +258,58 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    public void onMultiWindowModeChanged(boolean isInMultiWindowMode, Configuration newConfig) {
+        super.onMultiWindowModeChanged(isInMultiWindowMode, newConfig);
+        if (rootView != null) {
+            rootView.post(() -> {
+                if (rootView != null && rootView.getWidth() > 0) {
+                    applyResponsiveLayout(rootView.getWidth(), true);
+                }
+                updateLiveDisplayReadout();
+            });
+        }
+    }
+
+    @Override
     public void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
         boolean nowDark = (newConfig.uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
-        if (nowDark != darkMode) {
-            initPalette();
-            configureSystemBars();
-            setContentView(buildUi());
-            rebuildRateGridIfNeeded(true);
-            syncControlsFromPrefs();
+        float nowDensity = getResources().getDisplayMetrics().density;
+        float nowFontScale = newConfig.fontScale;
+        boolean densityChanged = Math.abs(nowDensity - lastDensity) > 0.01f;
+        boolean fontChanged = Math.abs(nowFontScale - lastFontScale) > 0.01f;
+
+        if (nowDark != darkMode || densityChanged || fontChanged) {
+            // Cleanly rebuild when theme or display DPI/fontScale changes (e.g. cover <-> inner DPI jump)
+            mountUi(false);
+            if (rootView != null) {
+                rootView.post(() -> {
+                    if (rootView != null && rootView.getWidth() > 0) {
+                        applyResponsiveLayout(rootView.getWidth(), true);
+                    }
+                });
+            }
         } else {
             rebuildRateGridIfNeeded(false);
+            if (rootView != null) {
+                rootView.post(() -> {
+                    if (rootView != null) {
+                        int w = rootView.getWidth() > 0
+                                ? rootView.getWidth()
+                                : getResources().getDisplayMetrics().widthPixels;
+                        applyResponsiveLayout(w, true);
+                    }
+                });
+            }
+            updateLiveDisplayReadout();
         }
-        updateLiveDisplayReadout();
     }
 
     private void onDisplayEnvironmentChanged() {
         rebuildRateGridIfNeeded(false);
+        if (rootView != null && rootView.getWidth() > 0) {
+            applyResponsiveLayout(rootView.getWidth(), true);
+        }
         updateLiveDisplayReadout();
     }
 
@@ -346,30 +444,21 @@ public class MainActivity extends Activity {
     }
 
     private View buildUi() {
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(colorBg);
+        rootView = new LinearLayout(this);
+        rootView.setOrientation(LinearLayout.VERTICAL);
+        rootView.setBackgroundColor(colorBg);
 
-        // Pinned HyperOS Top App Bar
-        LinearLayout topBarWrap = new LinearLayout(this);
+        // Pinned HyperOS Top App Bar (ALWAYS MATCH_PARENT; horizontal centering done via dynamic padding)
+        topBarWrap = new LinearLayout(this);
         topBarWrap.setOrientation(LinearLayout.VERTICAL);
         topBarWrap.setBackgroundColor(colorBg);
 
-        LinearLayout topBar = new LinearLayout(this);
+        topBar = new LinearLayout(this);
         topBar.setOrientation(LinearLayout.HORIZONTAL);
         topBar.setGravity(Gravity.CENTER_VERTICAL);
         topBar.setPadding(dp(20), dp(4), dp(20), dp(4));
-        LinearLayout.LayoutParams tbLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(48));
-
-        int screenWidthPx = getResources().getDisplayMetrics().widthPixels;
-        int maxColPx = dp(560);
-        boolean wide = screenWidthPx > maxColPx;
-        if (wide) {
-            tbLp.width = maxColPx;
-            tbLp.gravity = Gravity.CENTER_HORIZONTAL;
-        }
-        topBar.setLayoutParams(tbLp);
+        topBar.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(48)));
 
         tvTopBarTitle = new TextView(this);
         tvTopBarTitle.setText("丝滑喵");
@@ -377,6 +466,7 @@ public class MainActivity extends Activity {
         tvTopBarTitle.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         tvTopBarTitle.setTextColor(colorTextPrimary);
         tvTopBarTitle.setAlpha(0f);
+        tvTopBarTitle.setTranslationY(dpf(6));
         topBar.addView(tvTopBarTitle, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         tvTopBarHz = new TextView(this);
@@ -388,54 +478,32 @@ public class MainActivity extends Activity {
         tvTopBarHz.setPadding(dp(11), dp(5), dp(11), dp(5));
         tvTopBarHz.setBackground(roundBg(colorAccentSoft, 14, 0, 0));
         tvTopBarHz.setAlpha(0f);
+        tvTopBarHz.setTranslationY(dpf(6));
         topBar.addView(tvTopBarHz);
 
         topBarWrap.addView(topBar);
-        root.addView(topBarWrap);
+        rootView.addView(topBarWrap);
 
         // Scrollable Settings Body
-        ScrollView scroll = new ScrollView(this);
-        scroll.setBackgroundColor(colorBg);
-        scroll.setFillViewport(true);
-        scroll.setOverScrollMode(View.OVER_SCROLL_ALWAYS);
-        scroll.setVerticalScrollBarEnabled(false);
-        root.addView(scroll, new LinearLayout.LayoutParams(
+        scrollView = new ScrollView(this);
+        scrollView.setBackgroundColor(colorBg);
+        scrollView.setFillViewport(true);
+        scrollView.setOverScrollMode(View.OVER_SCROLL_ALWAYS);
+        scrollView.setVerticalScrollBarEnabled(false);
+        rootView.addView(scrollView, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        FrameLayout outer = new FrameLayout(this);
-        outer.setLayoutParams(new ScrollView.LayoutParams(
+        contentContainer = new LinearLayout(this);
+        contentContainer.setOrientation(LinearLayout.VERTICAL);
+        contentContainer.setLayoutParams(new ScrollView.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        contentContainer.setPadding(dp(16), dp(2), dp(16), dp(28));
 
-        LinearLayout column = new LinearLayout(this);
-        column.setOrientation(LinearLayout.VERTICAL);
-        FrameLayout.LayoutParams colLp = new FrameLayout.LayoutParams(
-                wide ? maxColPx : ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                Gravity.CENTER_HORIZONTAL);
-        column.setLayoutParams(colLp);
-        column.setPadding(dp(16), dp(2), dp(16), dp(28));
+        // Page Header Block
+        pageHeaderBlock = new LinearLayout(this);
+        pageHeaderBlock.setOrientation(LinearLayout.VERTICAL);
 
-        root.setOnApplyWindowInsetsListener((v, insets) -> {
-            int top = insets.getInsets(WindowInsets.Type.statusBars()).top;
-            int bottom = insets.getInsets(WindowInsets.Type.navigationBars()).bottom;
-            topBarWrap.setPadding(0, top, 0, 0);
-            column.setPadding(dp(16), dp(2), dp(16), bottom + dp(28));
-            return insets;
-        });
-
-        final float fadeStart = dpf(14);
-        final float fadeEnd = dpf(54);
-        final float hzFadeStart = dpf(90);
-        final float hzFadeEnd = dpf(140);
-        scroll.setOnScrollChangeListener((v, scrollX, scrollY, oldScrollX, oldScrollY) -> {
-            float t = (scrollY - fadeStart) / (fadeEnd - fadeStart);
-            tvTopBarTitle.setAlpha(Math.max(0f, Math.min(1f, t)));
-            float h = (scrollY - hzFadeStart) / (hzFadeEnd - hzFadeStart);
-            tvTopBarHz.setAlpha(Math.max(0f, Math.min(1f, h)));
-        });
-
-        // HyperOS Large Page Title
-        TextView tvLargeTitle = new TextView(this);
+        tvLargeTitle = new TextView(this);
         tvLargeTitle.setText("丝滑喵");
         tvLargeTitle.setTextSize(30);
         tvLargeTitle.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL));
@@ -445,19 +513,103 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         ltLp.leftMargin = dp(4);
         ltLp.bottomMargin = dp(4);
-        column.addView(tvLargeTitle, ltLp);
+        pageHeaderBlock.addView(tvLargeTitle, ltLp);
 
-        TextView tvSub = new TextView(this);
+        tvSub = new TextView(this);
         tvSub.setText("SmoothNya · " + DeviceProfile.getDeviceDisplayName() + " · " + DeviceProfile.getRomLabel());
         tvSub.setTextSize(13);
+        tvSub.setMaxLines(2);
+        tvSub.setEllipsize(TextUtils.TruncateAt.END);
         tvSub.setTextColor(colorTextSecondary);
         LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         subLp.leftMargin = dp(4);
         subLp.bottomMargin = dp(16);
-        column.addView(tvSub, subLp);
+        pageHeaderBlock.addView(tvSub, subLp);
+        contentContainer.addView(pageHeaderBlock);
 
-        // 1. Hero Live Status Card
+        // Adaptive Pane Row: 1 pane on compact phones/cover screens, 2 panes on unfolded foldables & tablets!
+        paneRow = new LinearLayout(this);
+        paneRow.setOrientation(LinearLayout.HORIZONTAL);
+        paneRow.setBaselineAligned(false);
+        paneRow.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        leftPane = new LinearLayout(this);
+        leftPane.setOrientation(LinearLayout.VERTICAL);
+        paneRow.addView(leftPane, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        rightPane = new LinearLayout(this);
+        rightPane.setOrientation(LinearLayout.VERTICAL);
+        rightPane.setVisibility(View.GONE);
+        LinearLayout.LayoutParams rpLp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.04f);
+        rpLp.leftMargin = dp(16);
+        paneRow.addView(rightPane, rpLp);
+
+        contentContainer.addView(paneRow);
+
+        // Build all 6 self-contained section blocks
+        buildSectionHero();
+        buildSectionModes();
+        buildSectionStrategy();
+        buildSectionAuto();
+        buildSectionAbout();
+
+        tvTip = new TextView(this);
+        tvTip.setText("适配 OPPO / 一加 / 真我全系机型（ColorOS & OxygenOS），自动识别本机刷新率档位与折叠屏双屏；长按控制中心「丝滑喵」磁贴可快速进入。");
+        tvTip.setTextSize(12);
+        tvTip.setLineSpacing(dpf(3), 1f);
+        tvTip.setTextColor(colorTextSecondary);
+        tvTip.setPadding(dp(12), dp(2), dp(12), dp(8));
+
+        scrollView.addView(contentContainer);
+
+        // Window Insets (edge-to-edge safe across phones, foldables, tablets, gesture bars)
+        rootView.setOnApplyWindowInsetsListener((v, insets) -> {
+            insetTopPx = insets.getInsets(WindowInsets.Type.statusBars()).top;
+            insetBottomPx = insets.getInsets(WindowInsets.Type.navigationBars()).bottom;
+            topBarWrap.setPadding(0, insetTopPx, 0, 0);
+            int w = rootView.getWidth() > 0
+                    ? rootView.getWidth()
+                    : getResources().getDisplayMetrics().widthPixels;
+            applyHorizontalAndBottomPadding(w);
+            return insets;
+        });
+
+        // Live Layout Change Listener: GUARANTEES zero clipping on Fold <-> Unfold, Split-Screen, Freeform, Rotation!
+        rootView.addOnLayoutChangeListener((v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
+            int newW = right - left;
+            int oldW = oldRight - oldLeft;
+            if (newW > 0 && newW != lastAppliedWidthPx) {
+                boolean animate = (oldW > 0 && Math.abs(newW - oldW) > dp(40));
+                rootView.post(() -> applyResponsiveLayout(newW, animate));
+            }
+        });
+
+        // Smooth HyperOS Collapsing Top Bar linked to scroll
+        final float fadeStart = dpf(14);
+        final float fadeEnd = dpf(54);
+        final float hzFadeStart = dpf(84);
+        final float hzFadeEnd = dpf(134);
+        final float slideRange = dpf(6);
+        scrollView.setOnScrollChangeListener((v, scrollX, scrollY, oldScrollX, oldScrollY) -> {
+            float t = Math.max(0f, Math.min(1f, (scrollY - fadeStart) / (fadeEnd - fadeStart)));
+            tvTopBarTitle.setAlpha(t);
+            tvTopBarTitle.setTranslationY((1f - t) * slideRange);
+            float h = Math.max(0f, Math.min(1f, (scrollY - hzFadeStart) / (hzFadeEnd - hzFadeStart)));
+            tvTopBarHz.setAlpha(h);
+            tvTopBarHz.setTranslationY((1f - h) * slideRange);
+        });
+
+        return rootView;
+    }
+
+    private void buildSectionHero() {
+        secHero = new LinearLayout(this);
+        secHero.setOrientation(LinearLayout.VERTICAL);
+
         LinearLayout heroCard = createHyperCard();
         heroCard.setPadding(dp(18), dp(18), dp(18), dp(16));
 
@@ -468,7 +620,10 @@ public class MainActivity extends Activity {
         LinearLayout hzGroup = new LinearLayout(this);
         hzGroup.setOrientation(LinearLayout.HORIZONTAL);
         hzGroup.setGravity(Gravity.BOTTOM);
-        hzGroup.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        LinearLayout.LayoutParams hzLp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        hzLp.rightMargin = dp(8);
+        hzGroup.setLayoutParams(hzLp);
 
         tvLiveHz = new TextView(this);
         tvLiveHz.setText("--");
@@ -493,6 +648,8 @@ public class MainActivity extends Activity {
         tvStatusPill = new TextView(this);
         tvStatusPill.setText("系统自动");
         tvStatusPill.setTextSize(12.5f);
+        tvStatusPill.setMaxLines(1);
+        tvStatusPill.setEllipsize(TextUtils.TruncateAt.END);
         tvStatusPill.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         tvStatusPill.setPadding(dp(12), dp(6), dp(12), dp(6));
         heroTop.addView(tvStatusPill);
@@ -520,10 +677,13 @@ public class MainActivity extends Activity {
         tvServiceVal = addMetaKeyValueRow(heroCard, "底层状态", "--");
         ((LinearLayout.LayoutParams) ((View) tvServiceVal.getParent()).getLayoutParams()).topMargin = dp(6);
 
-        column.addView(heroCard, cardMargin(0, 14));
+        secHero.addView(heroCard, cardMargin(0, 14));
+    }
 
-        // 2. Section: Refresh Rate Modes (Dynamically adapts to 90/120/144/165/185 Hz panels)
-        column.addView(createSectionHeader("刷新率档位"));
+    private void buildSectionModes() {
+        secModes = new LinearLayout(this);
+        secModes.setOrientation(LinearLayout.VERTICAL);
+        secModes.addView(createSectionHeader("刷新率档位"));
 
         LinearLayout modeCard = createHyperCard();
         modeCard.setPadding(dp(12), dp(12), dp(12), dp(12));
@@ -538,10 +698,13 @@ public class MainActivity extends Activity {
         tvFeedback.setPadding(dp(4), dp(11), dp(4), dp(2));
         modeCard.addView(tvFeedback);
 
-        column.addView(modeCard, cardMargin(0, 14));
+        secModes.addView(modeCard, cardMargin(0, 14));
+    }
 
-        // 3. Section: Lock Strategy Switches
-        column.addView(createSectionHeader("锁帧策略"));
+    private void buildSectionStrategy() {
+        secStrategy = new LinearLayout(this);
+        secStrategy.setOrientation(LinearLayout.VERTICAL);
+        secStrategy.addView(createSectionHeader("锁帧策略"));
 
         LinearLayout strategyCard = createHyperCard();
 
@@ -563,7 +726,7 @@ public class MainActivity extends Activity {
 
         View shizukuRow = createHyperChevronRow(
                 "ADFR 3.0 彻底防 1Hz（Shizuku）",
-                "针对新一代 LTPO 屏彻底锁定恒定高刷（可选，不开启也可正常锁档）",
+                "仅用于新一代 LTPO 屏静止防掉帧（可选，不开启也可正常锁档）",
                 "检测中",
                 v -> {
                     v.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK);
@@ -581,6 +744,9 @@ public class MainActivity extends Activity {
                 v -> {
                     v.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK);
                     startActivity(new Intent(this, AppRulesActivity.class));
+                    if (!MotionKit.isReducedMotion(this)) {
+                        overridePendingTransition(R.anim.hyper_slide_in_right, R.anim.hyper_slide_out_left);
+                    }
                 },
                 false, false);
         tvAppRulesHint = (TextView) appRulesRow.getTag();
@@ -594,10 +760,13 @@ public class MainActivity extends Activity {
                 "开启省电或超级省电时自动暂停高刷并恢复 LTPO，退出省电后自动恢复",
                 swPowerSaveDisable, false, true));
 
-        column.addView(strategyCard, cardMargin(0, 14));
+        secStrategy.addView(strategyCard, cardMargin(0, 14));
+    }
 
-        // 4. Section: Control Center & Automation
-        column.addView(createSectionHeader("控制中心与自动化"));
+    private void buildSectionAuto() {
+        secAuto = new LinearLayout(this);
+        secAuto.setOrientation(LinearLayout.VERTICAL);
+        secAuto.addView(createSectionHeader("控制中心与自动化"));
 
         LinearLayout autoCard = createHyperCard();
 
@@ -627,37 +796,150 @@ public class MainActivity extends Activity {
                 },
                 false, true));
 
-        column.addView(autoCard, cardMargin(0, 14));
+        secAuto.addView(autoCard, cardMargin(0, 14));
+    }
 
-        // 5. Section: About Author (TingYuNya + GitHub Avatar + Repo Link)
-        column.addView(createSectionHeader("关于"));
+    private void buildSectionAbout() {
+        secAbout = new LinearLayout(this);
+        secAbout.setOrientation(LinearLayout.VERTICAL);
+        secAbout.addView(createSectionHeader("关于"));
 
         LinearLayout aboutCard = createHyperCard();
         aboutCard.addView(createAuthorRow());
         aboutCard.addView(createHairlineDivider(18));
         aboutCard.addView(createAboutVersionRow());
-        column.addView(aboutCard, cardMargin(0, 14));
-
-        // Universal Footer Caption
-        TextView tvTip = new TextView(this);
-        tvTip.setText("适配 OPPO / 一加 / 真我全系机型（ColorOS & OxygenOS），自动识别本机刷新率档位与折叠屏双屏；长按控制中心「丝滑喵」磁贴可快速进入。");
-        tvTip.setTextSize(12);
-        tvTip.setLineSpacing(dpf(3), 1f);
-        tvTip.setTextColor(colorTextSecondary);
-        tvTip.setPadding(dp(12), dp(2), dp(12), dp(8));
-        column.addView(tvTip);
-
-        outer.addView(column);
-        scroll.addView(outer);
-        return root;
+        secAbout.addView(aboutCard, cardMargin(0, 14));
     }
 
     /**
-     * Dynamically populates the HyperOS mode grid for any number of supported rates:
-     * - Even count (4 = Auto+120/90/60, 6 = Auto+165/144/120/90/60): clean 2-per-row grid.
-     * - Odd count (3 = Auto+90/60, 5 = Auto+144/120/90/60): full-width Auto card on top,
-     *   paired 2-per-row Hz cards below (zero orphan cards).
+     * Multi-device responsive layout engine driven by actual live container width.
+     * Supports ultra-compact split-screen/floating windows, standard phones & foldable cover screens,
+     * unfolded foldables (2-pane bento dashboard), and landscape tablets.
      */
+    private void applyResponsiveLayout(int liveWidthPx, boolean animate) {
+        if (rootView == null || liveWidthPx <= 0) return;
+        lastAppliedWidthPx = liveWidthPx;
+        float widthDp = liveWidthPx / getResources().getDisplayMetrics().density;
+
+        int newTier;
+        if (widthDp < 360f) {
+            newTier = TIER_ULTRA_COMPACT;
+        } else if (widthDp < 600f) {
+            newTier = TIER_COMPACT;
+        } else if (widthDp < 840f) {
+            newTier = TIER_UNFOLDED;
+        } else {
+            newTier = TIER_EXPANDED;
+        }
+
+        applyHorizontalAndBottomPadding(liveWidthPx);
+
+        boolean tierChanged = (newTier != currentLayoutTier);
+        if (!tierChanged) {
+            return;
+        }
+        int prevTier = currentLayoutTier;
+        currentLayoutTier = newTier;
+
+        boolean dualPane = (newTier == TIER_UNFOLDED || newTier == TIER_EXPANDED);
+
+        // Adaptive typography scaling for ultra-compact split windows vs full phones/tablets
+        if (newTier == TIER_ULTRA_COMPACT) {
+            tvLargeTitle.setTextSize(26);
+            tvLiveHz.setTextSize(40);
+        } else if (dualPane) {
+            tvLargeTitle.setTextSize(32);
+            tvLiveHz.setTextSize(50);
+        } else {
+            tvLargeTitle.setTextSize(30);
+            tvLiveHz.setTextSize(48);
+        }
+
+        // Cleanly reparent section blocks between 1-pane and 2-pane without recreating controls
+        detachFromParent(secHero);
+        detachFromParent(secModes);
+        detachFromParent(secStrategy);
+        detachFromParent(secAuto);
+        detachFromParent(secAbout);
+        detachFromParent(tvTip);
+
+        if (dualPane) {
+            rightPane.setVisibility(View.VISIBLE);
+            LinearLayout.LayoutParams rpLp = (LinearLayout.LayoutParams) rightPane.getLayoutParams();
+            rpLp.leftMargin = dp(newTier == TIER_EXPANDED ? 22 : 16);
+            rightPane.setLayoutParams(rpLp);
+
+            // Left pane: Live Hero + Refresh Modes + About
+            leftPane.addView(secHero);
+            leftPane.addView(secModes);
+            leftPane.addView(secAbout);
+
+            // Right pane: Lock Strategy + Control Center & Automation + Footer Caption
+            rightPane.addView(secStrategy);
+            rightPane.addView(secAuto);
+            rightPane.addView(tvTip);
+        } else {
+            rightPane.setVisibility(View.GONE);
+            leftPane.addView(secHero);
+            leftPane.addView(secModes);
+            leftPane.addView(secStrategy);
+            leftPane.addView(secAuto);
+            leftPane.addView(secAbout);
+            leftPane.addView(tvTip);
+        }
+
+        // Reset scroll bar header fade cleanly when switching fold states
+        if (scrollView != null) {
+            int sy = scrollView.getScrollY();
+            float t = Math.max(0f, Math.min(1f, (sy - dpf(14)) / dpf(40)));
+            tvTopBarTitle.setAlpha(t);
+            tvTopBarTitle.setTranslationY((1f - t) * dpf(6));
+            float h = Math.max(0f, Math.min(1f, (sy - dpf(84)) / dpf(50)));
+            tvTopBarHz.setAlpha(h);
+            tvTopBarHz.setTranslationY((1f - h) * dpf(6));
+        }
+
+        if (animate && prevTier != TIER_NONE) {
+            View[] targets = dualPane
+                    ? new View[]{pageHeaderBlock, leftPane, rightPane}
+                    : new View[]{pageHeaderBlock, secHero, secModes, secStrategy};
+            MotionKit.animateFoldOrResizeSettle(targets, this);
+        }
+    }
+
+    private void applyHorizontalAndBottomPadding(int liveWidthPx) {
+        if (contentContainer == null || topBar == null || liveWidthPx <= 0) return;
+        float widthDp = liveWidthPx / getResources().getDisplayMetrics().density;
+
+        int minPad;
+        int maxContentPx;
+        if (widthDp < 360f) {
+            minPad = dp(12);
+            maxContentPx = liveWidthPx;
+        } else if (widthDp < 600f) {
+            minPad = dp(16);
+            maxContentPx = liveWidthPx;
+        } else if (widthDp < 840f) {
+            minPad = dp(20);
+            maxContentPx = dp(880);
+        } else {
+            minPad = dp(28);
+            maxContentPx = dp(980);
+        }
+
+        int sidePad = Math.max(minPad, (liveWidthPx - maxContentPx) / 2);
+        contentContainer.setPadding(sidePad, dp(2), sidePad, insetBottomPx + dp(28));
+        topBar.setPadding(sidePad + dp(4), dp(4), sidePad + dp(4), dp(4));
+    }
+
+    private static void detachFromParent(View v) {
+        if (v == null) return;
+        ViewGroup p = (ViewGroup) v.getParent();
+        if (p != null) {
+            p.removeView(v);
+        }
+    }
+
     private void rebuildRateGridIfNeeded(boolean force) {
         int[] detected = DeviceProfile.getSelectableRateIds(this, getActiveDisplaySafe());
         if (!force && Arrays.equals(detected, rateIds)) {
@@ -713,7 +995,7 @@ public class MainActivity extends Activity {
             rowIndex++;
         }
 
-        refreshModeCardStyles();
+        refreshModeCardStyles(false);
     }
 
     private LinearLayout buildModeSubTile(int idx, final int chosenRate) {
@@ -730,6 +1012,8 @@ public class MainActivity extends Activity {
         TextView tvT = new TextView(this);
         tvT.setText(Prefs.rateCardTitle(chosenRate));
         tvT.setTextSize(16);
+        tvT.setMaxLines(1);
+        tvT.setEllipsize(TextUtils.TruncateAt.END);
         tvT.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         tvT.setFontFeatureSettings("tnum");
         head.addView(tvT, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
@@ -749,20 +1033,14 @@ public class MainActivity extends Activity {
         TextView tvD = new TextView(this);
         tvD.setText(Prefs.rateCardDesc(chosenRate));
         tvD.setTextSize(12);
+        tvD.setMaxLines(1);
+        tvD.setEllipsize(TextUtils.TruncateAt.END);
         LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         dLp.topMargin = dp(4);
         tile.addView(tvD, dLp);
 
-        tile.setOnTouchListener((v, ev) -> {
-            int action = ev.getActionMasked();
-            if (action == MotionEvent.ACTION_DOWN) {
-                v.animate().scaleX(0.97f).scaleY(0.97f).setDuration(90).start();
-            } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
-                v.animate().scaleX(1f).scaleY(1f).setDuration(140).start();
-            }
-            return false;
-        });
+        MotionKit.attachPressFeedback(tile, 0.965f);
 
         tile.setOnClickListener(v -> {
             v.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK);
@@ -835,6 +1113,8 @@ public class MainActivity extends Activity {
         TextView tvV = new TextView(this);
         tvV.setText(initialVal);
         tvV.setTextSize(13);
+        tvV.setMaxLines(1);
+        tvV.setEllipsize(TextUtils.TruncateAt.END);
         tvV.setGravity(Gravity.END);
         tvV.setTextColor(colorTextPrimary);
         LinearLayout.LayoutParams vLp = new LinearLayout.LayoutParams(
@@ -920,6 +1200,7 @@ public class MainActivity extends Activity {
         TextView tvD = new TextView(this);
         tvD.setText(desc);
         tvD.setTextSize(12.5f);
+        tvD.setLineSpacing(dpf(2), 1f);
         tvD.setTextColor(colorTextSecondary);
         LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -931,6 +1212,7 @@ public class MainActivity extends Activity {
         TextView tvHint = new TextView(this);
         tvHint.setText(rightHint);
         tvHint.setTextSize(13.5f);
+        tvHint.setMaxLines(1);
         tvHint.setTextColor(colorAccent);
         LinearLayout.LayoutParams hLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -999,6 +1281,8 @@ public class MainActivity extends Activity {
         TextView tvDesc = new TextView(this);
         tvDesc.setText("开源作者 · 访问 SmoothNya 仓库");
         tvDesc.setTextSize(12.5f);
+        tvDesc.setMaxLines(1);
+        tvDesc.setEllipsize(TextUtils.TruncateAt.END);
         tvDesc.setTextColor(colorTextSecondary);
         LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -1044,7 +1328,7 @@ public class MainActivity extends Activity {
         tvK.setTextColor(colorTextPrimary);
         row.addView(tvK, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        String ver = "1.4.0";
+        String ver = "1.4.1";
         try {
             ver = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
         } catch (Throwable ignored) {}
@@ -1108,7 +1392,7 @@ public class MainActivity extends Activity {
     private void onShizukuRowClicked() {
         if (ShizukuBridge.isPermissionGranted()) {
             applyAndRefreshUi();
-            Toast.makeText(this, "Shizuku 已授权，ADFR 3.0 零掉帧已生效", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "Shizuku 已授权，ADFR 3.0 静止防掉帧已生效", Toast.LENGTH_SHORT).show();
         } else if (ShizukuBridge.isBinderAlive()) {
             ShizukuBridge.requestPermission(1001);
         } else {
@@ -1149,7 +1433,7 @@ public class MainActivity extends Activity {
             if (Prefs.getTargetRateId(this) != Prefs.RATE_AUTO) {
                 applyAndRefreshUi();
             } else {
-                refreshModeCardStyles();
+                refreshModeCardStyles(false);
             }
         });
         swDisableAdfr.setOnCheckedChangeListener((sw, isChecked) -> {
@@ -1176,7 +1460,7 @@ public class MainActivity extends Activity {
         swBootRestore.setOnCheckedChangeListener((sw, isChecked) ->
                 Prefs.setAutoRestoreOnBoot(this, isChecked));
 
-        refreshModeCardStyles();
+        refreshModeCardStyles(false);
         updateFeedbackLine(rateId, strong, disableAdfr);
     }
 
@@ -1192,19 +1476,24 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void refreshModeCardStyles() {
+    private void refreshModeCardStyles(boolean animatePop) {
         int selected = Prefs.getTargetRateId(this);
+        boolean changed = (selected != lastSelectedRateId);
+        lastSelectedRateId = selected;
         for (int i = 0; i < rateIds.length; i++) {
             boolean active = (rateIds[i] == selected);
             if (active) {
                 rateCards[i].setBackground(roundBg(colorSubTileActive, 14, 1.5f, colorAccent));
-                rateTitleViews[i].setTextColor(colorAccent);
+                MotionKit.animateTextColor(rateTitleViews[i], rateTitleViews[i].getCurrentTextColor(), colorAccent);
                 rateDescViews[i].setTextColor(darkMode ? 0xFF8BB8FF : 0xFF4C7CD9);
                 rateCheckBadges[i].setBackground(roundBg(colorAccent, 10, 0f, 0));
                 rateCheckIcons[i].setVisibility(View.VISIBLE);
+                if (animatePop && changed) {
+                    MotionKit.animatePop(rateCheckBadges[i]);
+                }
             } else {
                 rateCards[i].setBackground(roundBg(colorSubTile, 14, 0f, 0));
-                rateTitleViews[i].setTextColor(colorTextPrimary);
+                MotionKit.animateTextColor(rateTitleViews[i], rateTitleViews[i].getCurrentTextColor(), colorTextPrimary);
                 rateDescViews[i].setTextColor(colorTextSecondary);
                 rateCheckBadges[i].setBackground(roundBg(Color.TRANSPARENT, 10, 1.4f, colorRingStroke));
                 rateCheckIcons[i].setVisibility(View.GONE);
@@ -1213,7 +1502,7 @@ public class MainActivity extends Activity {
     }
 
     private void applyAndRefreshUi() {
-        refreshModeCardStyles();
+        refreshModeCardStyles(true);
         RefreshController.ApplyResult r = RefreshController.applyCurrent(this);
         if (!r.ok) {
             tvFeedback.setText(r.message);
@@ -1237,11 +1526,14 @@ public class MainActivity extends Activity {
         if (d != null) {
             Display.Mode mode = d.getMode();
             int hz = Math.round(mode.getRefreshRate());
-            tvLiveHz.setText(String.valueOf(hz));
+            if (hz != lastDisplayedHz) {
+                MotionKit.animateHzNumber(tvLiveHz, lastDisplayedHz, hz);
+                lastDisplayedHz = hz;
+            }
             tvTopBarHz.setText(hz + " Hz");
             int w = mode.getPhysicalWidth();
             int h = mode.getPhysicalHeight();
-            String form = DeviceProfile.describeScreenFormFactor(this, d);
+            String form = DeviceProfile.describeScreenFormFactor(this, d, isInMultiWindowMode());
             tvDisplayVal.setText(form + " · " + w + "×" + h + " · 模式 #" + mode.getModeId());
         }
 
@@ -1256,13 +1548,13 @@ public class MainActivity extends Activity {
             tvStatusPill.setText("系统自动");
             tvStatusPill.setTextColor(colorTextSecondary);
             tvStatusPill.setBackground(roundBg(colorPillInactive, 16, 0f, 0));
-            tvPowerSaveBanner.setVisibility(View.GONE);
+            MotionKit.setVisibleAnimated(tvPowerSaveBanner, false);
         } else if (paused) {
             tvStatusPill.setText("省电已暂停");
             tvStatusPill.setTextColor(colorAmberText);
             tvStatusPill.setBackground(roundBg(colorAmberBg, 16, 0f, 0));
             tvPowerSaveBanner.setText("当前处于省电模式，已自动暂停高刷；退出省电后将自动恢复 " + Prefs.rateLabel(target));
-            tvPowerSaveBanner.setVisibility(View.VISIBLE);
+            MotionKit.setVisibleAnimated(tvPowerSaveBanner, true);
         } else {
             String pill = (strong ? "强锁 " : "锁定 ") + Prefs.shortRateLabel(target);
             if (zeroDropOn) {
@@ -1273,7 +1565,7 @@ public class MainActivity extends Activity {
             tvStatusPill.setText(pill);
             tvStatusPill.setTextColor(colorAccent);
             tvStatusPill.setBackground(roundBg(colorAccentSoft, 16, 0f, 0));
-            tvPowerSaveBanner.setVisibility(View.GONE);
+            MotionKit.setVisibleAnimated(tvPowerSaveBanner, false);
         }
 
         boolean permOk = RefreshController.hasSecureSettingsPermission(this);
