@@ -1,5 +1,8 @@
 # Build outputs
 build/
+.cxx/
+**/build/
+**/.cxx/
 *.apk
 *.apk.idsig
 *.idsig
@@ -7,6 +10,7 @@ build/
 *.ap_
 *.dex
 *.class
+third_party_build/
 
 # Signing keys
 *.keystore

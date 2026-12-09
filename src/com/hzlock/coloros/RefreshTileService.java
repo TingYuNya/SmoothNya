@@ -1,5 +1,6 @@
 package com.hzlock.coloros;
 
+import android.os.Build;
 import android.service.quicksettings.Tile;
 import android.service.quicksettings.TileService;
 
@@ -43,18 +44,24 @@ public class RefreshTileService extends TileService {
         int effectiveTarget = RefreshController.resolveEffectiveTargetRateId(this);
         int appOverride = RefreshController.getActiveAppRuleOverride(this);
         tile.setLabel(getString(R.string.tile_label));
+        String subtitle;
         if (effectiveTarget == Prefs.RATE_AUTO) {
             tile.setState(Tile.STATE_INACTIVE);
-            tile.setSubtitle(appOverride == Prefs.RATE_AUTO ? "分应用自适应" : "系统自动");
+            subtitle = (appOverride == Prefs.RATE_AUTO ? "分应用自适应" : "系统自动");
         } else if (RefreshController.isPausedByPowerSave(this)) {
             tile.setState(Tile.STATE_INACTIVE);
-            tile.setSubtitle("省电已暂停");
+            subtitle = "省电已暂停";
         } else {
             tile.setState(Tile.STATE_ACTIVE);
             String prefix = (appOverride != Prefs.RULE_FOLLOW_GLOBAL)
                     ? "规则 "
                     : (Prefs.isStrongLock(this) ? "强锁 " : "锁定 ");
-            tile.setSubtitle(prefix + Prefs.shortRateLabel(effectiveTarget));
+            subtitle = prefix + Prefs.shortRateLabel(effectiveTarget);
+        }
+        if (Build.VERSION.SDK_INT >= 29) {
+            tile.setSubtitle(subtitle);
+        } else {
+            tile.setLabel(getString(R.string.tile_label) + " · " + subtitle);
         }
         tile.updateTile();
     }

@@ -426,35 +426,64 @@ public class MainActivity extends Activity {
     private void configureSystemBars() {
         Window window = getWindow();
         if (window == null) return;
-        window.setDecorFitsSystemWindows(false);
+        if (Build.VERSION.SDK_INT >= 30) {
+            window.setDecorFitsSystemWindows(false);
+        } else {
+            View decor = window.getDecorView();
+            if (decor != null) {
+                int flags = View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                        | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                        | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION;
+                decor.setSystemUiVisibility(flags);
+            }
+            window.setStatusBarColor(Color.TRANSPARENT);
+            window.setNavigationBarColor(Color.TRANSPARENT);
+        }
         try {
-            if (Build.VERSION.SDK_INT < 35) {
+            if (Build.VERSION.SDK_INT >= 29 && Build.VERSION.SDK_INT < 35) {
                 window.setStatusBarContrastEnforced(false);
             }
-            window.setNavigationBarContrastEnforced(false);
+            if (Build.VERSION.SDK_INT >= 29) {
+                window.setNavigationBarContrastEnforced(false);
+            }
         } catch (Throwable ignored) {}
         applySystemBarAppearance();
     }
 
+    @SuppressWarnings("deprecation")
     private void applySystemBarAppearance() {
         Window window = getWindow();
         if (window == null) return;
-        WindowInsetsController controller = null;
-        try {
-            controller = window.getInsetsController();
-        } catch (Throwable ignored) {}
-        if (controller == null) {
+        if (Build.VERSION.SDK_INT >= 30) {
+            WindowInsetsController controller = null;
+            try {
+                controller = window.getInsetsController();
+            } catch (Throwable ignored) {}
+            if (controller == null) {
+                View decor = window.getDecorView();
+                if (decor != null) {
+                    try {
+                        controller = decor.getWindowInsetsController();
+                    } catch (Throwable ignored) {}
+                }
+            }
+            if (controller != null) {
+                int mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                        | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+                controller.setSystemBarsAppearance(darkMode ? 0 : mask, mask);
+            }
+        } else {
             View decor = window.getDecorView();
             if (decor != null) {
-                try {
-                    controller = decor.getWindowInsetsController();
-                } catch (Throwable ignored) {}
+                int flags = View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                        | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                        | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION;
+                if (!darkMode) {
+                    flags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+                            | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+                }
+                decor.setSystemUiVisibility(flags);
             }
-        }
-        if (controller != null) {
-            int mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
-                    | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
-            controller.setSystemBarsAppearance(darkMode ? 0 : mask, mask);
         }
     }
 
@@ -490,14 +519,24 @@ public class MainActivity extends Activity {
         return new RippleDrawable(ColorStateList.valueOf(colorRipple), null, mask);
     }
 
+    @SuppressWarnings("deprecation")
     private Display getActiveDisplaySafe() {
         Display d = null;
-        try {
-            d = getDisplay();
-        } catch (Throwable ignored) {}
+        if (Build.VERSION.SDK_INT >= 30) {
+            try {
+                d = getDisplay();
+            } catch (Throwable ignored) {}
+        }
         if (d == null && displayManager != null) {
             try {
                 d = displayManager.getDisplay(Display.DEFAULT_DISPLAY);
+            } catch (Throwable ignored) {}
+        }
+        if (d == null) {
+            try {
+                if (getWindowManager() != null) {
+                    d = getWindowManager().getDefaultDisplay();
+                }
             } catch (Throwable ignored) {}
         }
         return d;
@@ -626,14 +665,36 @@ public class MainActivity extends Activity {
 
         scrollView.addView(contentContainer);
 
-        // Window Insets (edge-to-edge safe across phones, foldables, tablets, cutouts, 3-button & gesture bars)
+        // Window Insets (edge-to-edge safe across API 28-37 phones, foldables, tablets, cutouts, 3-button & gesture bars)
         rootView.setOnApplyWindowInsetsListener((v, insets) -> {
-            Insets safe = insets.getInsets(
-                    WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
-            insetTopPx = safe.top;
-            insetBottomPx = safe.bottom;
-            insetLeftPx = safe.left;
-            insetRightPx = safe.right;
+            if (Build.VERSION.SDK_INT >= 30) {
+                Insets safe = insets.getInsets(
+                        WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+                insetTopPx = safe.top;
+                insetBottomPx = safe.bottom;
+                insetLeftPx = safe.left;
+                insetRightPx = safe.right;
+            } else {
+                @SuppressWarnings("deprecation")
+                int top = insets.getSystemWindowInsetTop();
+                @SuppressWarnings("deprecation")
+                int bottom = insets.getSystemWindowInsetBottom();
+                @SuppressWarnings("deprecation")
+                int left = insets.getSystemWindowInsetLeft();
+                @SuppressWarnings("deprecation")
+                int right = insets.getSystemWindowInsetRight();
+                android.view.DisplayCutout cutout = insets.getDisplayCutout();
+                if (cutout != null) {
+                    top = Math.max(top, cutout.getSafeInsetTop());
+                    bottom = Math.max(bottom, cutout.getSafeInsetBottom());
+                    left = Math.max(left, cutout.getSafeInsetLeft());
+                    right = Math.max(right, cutout.getSafeInsetRight());
+                }
+                insetTopPx = top;
+                insetBottomPx = bottom;
+                insetLeftPx = left;
+                insetRightPx = right;
+            }
             topBarWrap.setPadding(0, insetTopPx, 0, 0);
             int w = rootView.getWidth() > 0
                     ? rootView.getWidth()
