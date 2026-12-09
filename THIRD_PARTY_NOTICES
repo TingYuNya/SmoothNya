@@ -1,0 +1,112 @@
+SmoothNya — Third-Party Notices and License Attribution
+=======================================================
+
+SmoothNya is licensed under the GNU General Public License v3.0 (GPL-3.0).
+See LICENSE in the repository root for full terms.
+
+The following open-source projects were audited, referenced, or had GPL-3.0-compatible
+algorithms/specifications adapted in SmoothNya. NO proprietary binaries, NO closed-source
+shaders (such as Lossless.dll or signed FidelityFX DLLs), and NO GPL-3.0-incompatible
+source code (such as Hz120Switch, LADB, LSFG-Android App, or MotionStride) are bundled
+or redistributed in SmoothNya.
+
+------------------------------------------------------------------------
+1. AMD FidelityFX Super Resolution 1.0 (FidelityFX-FSR) & FidelityFX CAS
+------------------------------------------------------------------------
+Source:   https://github.com/GPUOpen-Effects/FidelityFX-FSR (commit a21ffb8f)
+          https://github.com/Snowapril/fsr3-android (MIT source headers only, commit 3a369b3d)
+License:  MIT License
+Copyright (c) 2021-2024 Advanced Micro Devices, Inc. All rights reserved.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+------------------------------------------------------------------------
+2. Anime4K
+------------------------------------------------------------------------
+Source:   https://github.com/bloc97/Anime4K (commit 7684e958)
+License:  MIT License
+Copyright (c) 2019-2021 bloc97
+
+Used as algorithmic reference for spatial sharpening / highlight clamping and
+lightweight edge-restoration GLSL shader design with RGBA16F intermediate buffers.
+
+------------------------------------------------------------------------
+3. Tencent ncnn
+------------------------------------------------------------------------
+Source:   https://github.com/Tencent/ncnn (commit 3c87e84f)
+License:  BSD-3-Clause License
+Copyright (C) 2017 THL A29 Limited, a Tencent company. All rights reserved.
+
+Referenced for optional benchmark-gated mobile Vulkan/FP16 lightweight neural
+super-resolution backend architecture.
+
+------------------------------------------------------------------------
+4. RikkaApps Shizuku-API
+------------------------------------------------------------------------
+Source:   https://github.com/RikkaApps/Shizuku-API (commit 5ab1d6f8)
+License:  MIT License
+Copyright (c) RikkaApps
+
+Binder provider protocol (ShizukuProvider / BinderContainer / IShizukuService /
+IRemoteProcess) implemented in SmoothNya's lightweight zero-dependency Shizuku bridge.
+
+------------------------------------------------------------------------
+5. Dhizuku & Dhizuku-API
+------------------------------------------------------------------------
+Source:   https://github.com/iamr0s/Dhizuku (commit 9aa183f5, GPL-3.0-or-later)
+          https://github.com/iamr0s/Dhizuku-API (commit b071b449, MIT)
+License:  GPL-3.0-or-later / MIT
+
+Referenced for Device Owner Binder protocol and scoped permission boundary design.
+
+------------------------------------------------------------------------
+6. libadb-android
+------------------------------------------------------------------------
+Source:   https://github.com/MuntashirAkon/libadb-android (commit c849886e)
+License:  Dual GPL-3.0-or-later OR Apache-2.0
+Copyright (C) 2021-2024 Muntashir Al-Islam and contributors
+
+Referenced for Android 11+ wireless ADB TLSv1.3 + SPAKE2 pairing and ADB TCP
+protocol state machine design.
+
+------------------------------------------------------------------------
+7. Adaptive-Hz / onehz / GameCore / GameUpscaler / akihz / Android-Screener
+------------------------------------------------------------------------
+Sources:  mahmutaunal/Adaptive-Hz (a82bf587, MIT)
+          neveSZ/onehz (b16a186f, MIT)
+          Dreamucxe/GameCore (6fe61af6, MIT)
+          hoanfnho7/GameUpscaler (2a412924, MIT)
+          anlaki-py/akihz (bba20c75, MIT)
+          jiesou/Android-Screener (731f6b9e, MIT)
+License:  MIT License
+
+Referenced for verified multi-OEM refresh-rate settings/Binder capabilities,
+Android 13/14+ Game Manager downscale command syntax, SurfaceFlinger --timestats
+telemetry design, and snapshot-based rollback safety patterns.
+
+------------------------------------------------------------------------
+8. Scalara
+------------------------------------------------------------------------
+Source:   https://github.com/OhMyDitzzy/Scalara (commit f5e0b226)
+License:  Apache License 2.0
+
+Referenced for one-shot WRITE_SECURE_SETTINGS grant UX and foreground countdown
+revert design. (SmoothNya explicitly omits hidden_api_policy global mutations.)
+
+------------------------------------------------------------------------
+9. Android Open Source Project (AOSP)
+------------------------------------------------------------------------
+Sources:  platform/frameworks/base (1cdfff55)
+          platform/frameworks/native (4f463a6b)
+License:  Apache License 2.0
+Copyright (C) The Android Open Source Project
+
+Referenced for DisplayModeDirector, GameManagerService, WindowManagerShellCommand,
+MediaProjection, SurfaceFlinger Scheduler, and AHardwareBuffer specifications.
