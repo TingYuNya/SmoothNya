@@ -52,9 +52,10 @@
 ### 已完成且实机验证（仅限 OPPO Find N6 / ColorOS 17.0.1）
 
 - **Oplus 免权限全局高刷锁定与双策略**：直接与 Oplus 显示模式服务交互，支持 `120 / 90 / 60 Hz` 与 `智能自动`；提供强锁模式（140 级）与温控友好模式（70 级），并支持实时物理 `Display.Mode` 核验与高优先级脏通道干净释放。
-- **折叠屏内外双屏状态同步与动态档位识别**：过滤外接/投屏虚拟显示器干扰，动态读取本机内置面板支持档位，在 60 Hz 副屏上主动跳过超硬件上限升级。
-- **可选 Shizuku ADFR 3.0 防硬件 1 Hz**：仅对具备 `oplus_vrr_service` 的 LTPO OLED 生效；切回自动、省电或自适应应用时自动还原。
-- **分应用刷新率规则、快捷磁贴与零通知省电联动**：无障碍服务声明 `canRetrieveWindowContent="false"` 且零轮询，自动忽略输入法/状态栏/弹窗；通过 `JobScheduler` 的 `TriggerContentUri` 监听普通/超级省电模式，零常驻通知；支持下拉快捷磁贴与开机自动恢复。
+- **3 标签弹性悬浮药囊与折叠屏画廊排版**：聚焦「刷新率 / 监控 / 设置」三大高频入口，配备猫耳耳机 `Hz` 磁贴同款图标与弹性滑块切页动效；折叠屏展开态自动切换为 600dp 居中画廊与四列刷新率档位行，外接/虚拟显示器干扰已过滤。
+- **实时 FPS 悬浮窗、波形曲线、后台录制与 CSV 导出**：280 ms 高频采样（始终显示实时数字，支持多候选 SurfaceFlinger 图层回退探测与 `specialUse` 前台服务录制保活）；悬浮窗**竖屏顶部居中、横屏自动移至左上角**且避开状态栏时钟；支持平均帧 / 1% Low / 最低帧 / 峰值温度统计、历史回放及一键导出 UTF-8 BOM CSV 至 `Download/SmoothNya/`。
+- **可选 Shizuku / Root 常态化授权与 ADFR 3.0 防硬件 1 Hz**：默认零权限开箱即用；折腾用户可在设置页开启 Shizuku 或 Root（默认关闭）常态化授权并一次性写入 `WRITE_SECURE_SETTINGS`；仅对具备 `oplus_vrr_service` 的 LTPO OLED 启用 ADFR 防降帧并在切回自动/省电时自动还原。
+- **分应用刷新率规则、快捷磁贴、零通知省电联动与极致瘦身（约 `900 KB`）**：无障碍服务声明 `canRetrieveWindowContent="false"` 且零轮询；通过 `JobScheduler` 的 `TriggerContentUri` 监听省电模式，零常驻通知；发布 APK 剥离未使用 `.so` 与多余依赖，体积约 `900 KB`（0 个 `.so` 文件）。
 
 ### 已完成代码与自动化测试 · 待真机验证（v2.0.0 全平台扩展）
 
@@ -200,7 +201,7 @@ powershell -ExecutionPolicy Bypass -File .\build.ps1
 │           ├── superres/                       # 免 Root SuperResolutionEngine / MediaProjection / 自捕获环检测
 │           ├── governor/                       # PerformanceGovernor 迟滞温控调度与真实传感器读取
 │           └── framegen/                       # 实验性原创金字塔光流 FrameGenerationEngine（隔离运行）
-├── native-gfx/                                 # :native-gfx 原生图形库（C++17 / NDK 27 / CMake 3.31）
+├── native-gfx/                                 # :native-gfx 原生图形库（C++17 / NDK 27 / CMake 3.31；默认发布 APK 已解耦瘦身至 ~900 KB，模块保留于仓库供单测与扩展）
 │   └── src/main/
 │       ├── cpp/
 │       │   ├── CMakeLists.txt                  # libsmoothnya_gfx.so 构建配置（零链接期 Vulkan 依赖）

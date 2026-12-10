@@ -124,22 +124,27 @@ jobs:
           printf '%s\n' \
             "## SmoothNya ${TAG}" \
             "" \
-            "面向 Android 9–17（API 28+）的免 Root 显示增强与跨厂商高刷调度平台（基于 GPL-3.0 开源）。" \
+            "面向 Android 9–17（API 28+）的免 Root 高刷新率调度与实时帧率监控工具（基于 GPL-3.0 开源）。" \
+            "" \
+            "### 本版本主要更新" \
+            "- **全新 3 标签弹性悬浮药囊（刷新率 / 监控 / 设置）**：刷新率图标统一为控制中心磁贴同款猫耳耳机 \`Hz\` 徽标，新增丝滑弹性滑块切页动效，并针对折叠屏展开态重做 600dp 居中画廊与四列刷新率档位行。" \
+            "- **实时 FPS 悬浮窗、动态曲线与对局录制导出**：280 ms 高频采样（始终显示实时数字与波形曲线），支持**竖屏顶部居中、横屏自动移至左上角**且避开状态栏时钟；后台录制期间通过静默 \`specialUse\` 前台服务保活，自动统计平均帧 / 1% Low / 最低帧 / 峰值温度，支持一键导出 UTF-8 BOM CSV 至 \`Download/SmoothNya/\`。" \
+            "- **极简授权与极致瘦身（约 ${APK_KB} KB）**：默认免权限开箱即用，支持 Shizuku / Root（默认关闭）常态化授权与一次性写入 \`WRITE_SECURE_SETTINGS\`；剥离未使用的原生 \`.so\` 与多余依赖，安装包体积缩减至约 ${APK_KB} KB（0 个 \`.so\` 文件）。" \
             "" \
             "### 下载与校验" \
-            "- 直接下载下方 \`SmoothNya-Universal.apk\` 安装即可（约 ${APK_KB} KB，内置 \`arm64-v8a\` 与 \`armeabi-v7a\` 原生库，固定签名支持覆盖更新，零联网权限、零第三方统计或闭源 DLL）。" \
+            "- 直接下载下方 \`SmoothNya-Universal.apk\` 安装即可（约 ${APK_KB} KB，全架构通用纯 Java 包，固定签名支持直接覆盖 \`v1.4.x\` 升级，零联网权限、零第三方统计或闭源组件）。" \
             "- SHA-256: \`${SHA256}\`" \
             "- 提交哈希: \`${GITHUB_SHA::7}\`" \
             "" \
             "### 适配状态（如实披露）" \
-            "- **实机已验证**：目前仅 **OPPO Find N6 卫星通信版（\`PLP120\`，ColorOS 17.0.1 / Android 17 / API 37）** 完成作者实机验证（Oplus 全局 \`120 / 90 / 60 Hz\` 与自动锁定、折叠屏内外屏切换同步、可选 Shizuku 关闭 ADFR 3.0 硬件 1 Hz、分应用规则、控制中心磁贴与省电联动）。" \
+            "- **实机已验证**：目前仅 **OPPO Find N6 卫星通信版（\`PLP120\`，ColorOS 17.0.1 / Android 17 / API 37）** 完成作者实机验证（Oplus 全局 \`120 / 90 / 60 Hz\` 与自动锁定、折叠屏内外双屏切换同步、可选 Shizuku 关闭 ADFR 3.0 硬件 1 Hz、分应用规则、控制中心磁贴、省电联动，以及实时 FPS 悬浮窗 / 横屏左上角自适应 / 后台录制与 CSV 导出）。" \
             "- **部分支持 / 已知待验证**：**OPPO Find X8 Ultra（ColorOS 16.1 / API 36）** 在 \`v1.4.2\` 曾停留在 60 Hz；\`v1.4.3\`–\`v2.0.0\` 新增的多通道自适应升级与 ColorOS 16+ UID-2000 \`peak_refresh_rate=1\` 策略仍待真机复测验证；ColorOS 11 / realme UI 2.0 仅理论兼容且无 ADFR 2.0 / 3.0。" \
-            "- **已完成代码与单元测试 · 待真机验证**：其余 28 个厂商适配器、API 28–36 构建路径、8 级权限后端（含 Wireless ADB / 受限 Dhizuku / 默认关闭 Root）、7 级分辨率引擎（含 15 秒自动回滚）、Vulkan 1.1 / GLES 3.2 超分（FSR 1.0 / CAS / Anime4K）、实验性基准门控 NCNN 神经超分与原创金字塔光流插帧（默认关闭）。完整矩阵请参阅仓库中的 \`COMPATIBILITY.md\`。" \
-            "- **明确不支持或受硬件限制**：HarmonyOS NEXT 原生系统、Android 8.1 及以下（\`minSdk = 28\`）、OxygenOS 11 Oplus 通道、realme UI Go / S / T / R Edition Oplus 通道、受保护 DRM / \`FLAG_SECURE\` 内容捕获、物理 60 Hz 面板与 60 Hz 副屏突破上限，以及专有 \`Lossless.dll\`。" \
+            "- **已完成代码与单元测试 · 待真机验证**：其余 28 个厂商适配器、API 28–36 构建路径与 \`:core\` / \`:native-gfx\` 平台架构模块（全部 96 项单元测试已通过 CI 校验）。完整矩阵请参阅仓库中的 \`COMPATIBILITY.md\`。" \
+            "- **明确不支持或受硬件限制**：HarmonyOS NEXT 原生系统、Android 8.1 及以下（\`minSdk = 28\`）、OxygenOS 11 Oplus 通道、realme UI Go / S / T / R Edition Oplus 通道、物理 60 Hz 面板与 60 Hz 副屏突破上限。" \
             "" \
             "### 风险提示" \
-            "- 本工具部分通道依赖系统底层显示调度或图形接口，后续系统 OTA 随时可能变更失效；强制锁定高刷、禁用静态降帧、运行实时超分或实验性光流插帧均会增加耗电与发热，请按需使用并自行承担风险。" \
-            "- 欢迎在应用内复制脱敏诊断报告至 GitHub Issues 协助完善真机兼容数据。" \
+            "- 本工具部分通道依赖系统底层显示调度或图形接口，后续系统 OTA 随时可能变更失效；强制锁定高刷或禁用静态降帧会增加耗电与发热，请按需使用并自行承担风险。" \
+            "- 欢迎在应用内「设置 -> 设备信息与问题反馈」复制脱敏诊断报告至 GitHub Issues 协助完善真机兼容数据。" \
             > release_notes.md
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" SmoothNya-Universal.apk SHA256SUMS.txt --clobber
