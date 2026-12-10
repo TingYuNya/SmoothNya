@@ -37,20 +37,21 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * Persistent anti-stealth-dim brightness guardian service.
+ * Persistent anti-stealth-dim screen brightness guardian service.
  *
- * <p>Combines four complementary defense layers while keeping zero standby power drain:
+ * <p>Combines four real Android/OEM defense layers without fighting the ROM's LUT:
  * <ol>
- *   <li>Instant {@link ContentObserver} on {@code screen_brightness}, {@code screen_brightness_mode},
- *       {@code screen_brightness_float}, and {@code reduce_bright_colors_activated} with echo-safe
- *       verification to snap back any external dimming within milliseconds.</li>
- *   <li>Optional 1x1 completely transparent non-touchable {@code TYPE_APPLICATION_OVERLAY} window
- *       carrying {@code lp.screenBrightness} (only when overlay permission is already granted) to
- *       counter per-app {@code window.attributes.screenBrightness} dimming on compatible ROMs.</li>
- *   <li>Screen-wake ({@code ACTION_SCREEN_ON} / {@code ACTION_USER_PRESENT}) and foldable display
- *       switch ({@link DisplayManager.DisplayListener}) re-assertion with settle checks.</li>
- *   <li>Active-screen 3-second safety heartbeat (paused automatically when screen turns off) plus
- *       optional read-only thermal-cap monitoring when Shizuku / opt-in Root is authorized.</li>
+ *   <li>Instant {@link ContentObserver} on real {@code Settings.System.SCREEN_BRIGHTNESS},
+ *       {@code SCREEN_BRIGHTNESS_MODE}, and {@code reduce_bright_colors_activated} with
+ *       Tideo-style write-then-readback echo tracking (never fooled by synthetic float keys).</li>
+ *   <li>Active-screen 1.5s hardware audit via {@code dumpsys display} (when Shizuku or opt-in Root
+ *       is authorized): calibrates the exact linear {@code mScreenBrightness} output, catches
+ *       silent OEM software dimming even when {@code Settings.System} stays unchanged, enforces
+ *       via {@code cmd display set-brightness}, and honestly surfaces hardware thermal caps.</li>
+ *   <li>Optional user-controlled 1x1 transparent {@code TYPE_APPLICATION_OVERLAY} anchor using
+ *       the exact HLG-calibrated linear float to defeat per-app window dimming.</li>
+ *   <li>Screen-wake & foldable display-switch re-assertion with settle checks; automatically
+ *       suspends periodic audits while screen is OFF for zero standby battery drain.</li>
  * </ol>
  */
 public class BrightnessGuardService extends Service {
@@ -60,26 +61,29 @@ public class BrightnessGuardService extends Service {
 
     private static final String CHANNEL_ID = "smoothnya_brightness_lock";
     private static final int NOTIF_ID = 4203;
-    private static final long HEARTBEAT_MS = 3000L;
-    private static final long OBSERVER_DEBOUNCE_MS = 180L;
-    private static final long SELF_WRITE_ECHO_MS = 260L;
-    private static final long THERMAL_PROBE_INTERVAL_MS = 6000L;
+    private static final long HEARTBEAT_MS = 1800L;
+    private static final long OBSERVER_DEBOUNCE_MS = 120L;
+    private static final long SELF_WRITE_ECHO_MS = 240L;
+    private static final float HW_LINEAR_DRIFT_TOLERANCE = 0.025f;
 
     public interface GuardListener {
         void onBrightnessGuardStateChanged(
                 boolean locked,
-                float targetFloat,
+                float perceptualTarget,
                 int interceptCount,
-                BrightnessLockController.ThermalCapInfo thermalCap,
+                BrightnessLockController.DisplayHardwareSnapshot hwSnapshot,
                 String activeChannels);
     }
 
     private static final CopyOnWriteArrayList<GuardListener> LISTENERS = new CopyOnWriteArrayList<>();
     private static volatile BrightnessGuardService sActiveInstance = null;
     private static final AtomicInteger sInterceptCount = new AtomicInteger(0);
-    private static volatile BrightnessLockController.ThermalCapInfo sThermalCap =
-            BrightnessLockController.ThermalCapInfo.none();
-    private static volatile String sLastChannels = "";
+    private static volatile BrightnessLockController.DisplayHardwareSnapshot sHardwareSnapshot =
+            BrightnessLockController.DisplayHardwareSnapshot.unavailable();
+    private static volatile int sAckRawInt = -1;
+    private static volatile int sReqRawInt = -1;
+    private static volatile int sPanelMaxInt = 255;
+    private static volatile float sCalibratedLinearTarget = Float.NaN;
     private static volatile boolean sOverlayAnchorAttached = false;
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
@@ -91,7 +95,6 @@ public class BrightnessGuardService extends Service {
 
     private volatile boolean screenInteractive = true;
     private volatile long lastSelfWriteUptimeMs = 0L;
-    private volatile long lastThermalProbeUptimeMs = 0L;
     private boolean observerRegistered = false;
     private boolean receiverRegistered = false;
     private boolean foregroundPromoted = false;
@@ -110,17 +113,19 @@ public class BrightnessGuardService extends Service {
                 return;
             }
             long sinceSelf = SystemClock.uptimeMillis() - lastSelfWriteUptimeMs;
-            long delay = sinceSelf < SELF_WRITE_ECHO_MS ? (SELF_WRITE_ECHO_MS - sinceSelf + 80L) : OBSERVER_DEBOUNCE_MS;
+            long delay = sinceSelf < SELF_WRITE_ECHO_MS
+                    ? (SELF_WRITE_ECHO_MS - sinceSelf + 60L)
+                    : OBSERVER_DEBOUNCE_MS;
             mainHandler.removeCallbacks(observerVerifyRunnable);
             mainHandler.postDelayed(observerVerifyRunnable, delay);
         }
     };
 
-    private final Runnable observerVerifyRunnable = () -> verifyAndEnforceLockedBrightness(true);
+    private final Runnable observerVerifyRunnable = () -> verifySettingsAndEnforce(true, false);
 
     private final Runnable settleCheckRunnable = () -> {
         if (Prefs.isBrightnessLockEnabled(this) && screenInteractive) {
-            verifyAndEnforceLockedBrightness(false);
+            verifySettingsAndEnforce(false, true);
         }
     };
 
@@ -132,8 +137,7 @@ public class BrightnessGuardService extends Service {
                 return;
             }
             if (screenInteractive) {
-                verifyAndEnforceLockedBrightness(true);
-                maybeProbeThermalCapAsync();
+                verifySettingsAndEnforce(true, true);
                 mainHandler.postDelayed(this, HEARTBEAT_MS);
             }
         }
@@ -204,42 +208,50 @@ public class BrightnessGuardService extends Service {
         return sInterceptCount.get();
     }
 
-    public static BrightnessLockController.ThermalCapInfo getThermalCapInfo() {
-        return sThermalCap;
+    public static BrightnessLockController.DisplayHardwareSnapshot getHardwareSnapshot() {
+        return sHardwareSnapshot;
+    }
+
+    public static int getPanelMaxInt() {
+        return sPanelMaxInt;
+    }
+
+    public static int getAcknowledgedRawInt() {
+        return sAckRawInt;
     }
 
     public static boolean isOverlayAnchorAttached() {
         return sOverlayAnchorAttached;
     }
 
-    public static String getLastActiveChannels(Context ctx) {
-        String s = sLastChannels;
-        if (s != null && !s.isEmpty()) {
-            return s;
-        }
-        return BrightnessLockController.describeActiveChannels(ctx);
+    public static boolean startOrUpdate(Context ctx, float perceptualFraction) {
+        return startOrUpdate(ctx, perceptualFraction, -1);
     }
 
     /**
-     * Enables or updates brightness lock target, snapshots original brightness on first lock,
-     * and launches/updates the background anti-dim guardian service.
+     * Enables or updates brightness lock target. When {@code explicitRawInt > 0} (e.g. via
+     * "Sync Current" or QS tile), locks at that exact lossless integer level.
      */
-    public static boolean startOrUpdate(Context ctx, float targetFloat) {
+    public static boolean startOrUpdate(Context ctx, float perceptualFraction, int explicitRawInt) {
         if (ctx == null) return false;
         Context appCtx = ctx.getApplicationContext();
-        float clamped = BrightnessLockController.clampTargetFloat(targetFloat);
+        float clamped = BrightnessLockController.clampTargetFloat(perceptualFraction);
         boolean wasLocked = Prefs.isBrightnessLockEnabled(appCtx);
         if (!wasLocked) {
             BrightnessLockController.snapshotOriginalIfNeeded(appCtx);
             sInterceptCount.set(0);
-            sThermalCap = BrightnessLockController.ThermalCapInfo.none();
+            sHardwareSnapshot = BrightnessLockController.DisplayHardwareSnapshot.unavailable();
         }
         Prefs.setBrightnessTargetFloat(appCtx, clamped);
+        Prefs.setBrightnessTargetRawInt(appCtx, explicitRawInt);
         Prefs.setBrightnessLockEnabled(appCtx, true);
+        // Reset linear anchor so hardware calibration re-anchors to the new target cleanly
+        sCalibratedLinearTarget = Float.NaN;
+        BrightnessTileService.requestTileUpdate(appCtx);
 
         BrightnessGuardService running = sActiveInstance;
         if (running != null) {
-            running.mainHandler.post(() -> running.applyTargetNow(clamped, true));
+            running.mainHandler.post(() -> running.applyTargetAndCalibrate(clamped, explicitRawInt, true));
             return true;
         }
 
@@ -262,21 +274,30 @@ public class BrightnessGuardService extends Service {
         }
     }
 
-    /**
-     * Unlocks brightness, stops the guardian service, detaches the overlay anchor, and faithfully
-     * restores the pre-lock brightness mode and level.
-     */
+    public static void refreshGuardOptions(Context ctx) {
+        BrightnessGuardService running = sActiveInstance;
+        if (running != null && ctx != null) {
+            float pct = Prefs.getBrightnessTargetFloat(ctx);
+            int raw = Prefs.getBrightnessTargetRawInt(ctx);
+            running.mainHandler.post(() -> running.applyTargetAndCalibrate(pct, raw, true));
+        }
+    }
+
     public static void unlockAndRestore(Context ctx) {
         if (ctx == null) return;
         Context appCtx = ctx.getApplicationContext();
         Prefs.setBrightnessLockEnabled(appCtx, false);
-        sThermalCap = BrightnessLockController.ThermalCapInfo.none();
+        Prefs.setBrightnessTargetRawInt(appCtx, -1);
+        sHardwareSnapshot = BrightnessLockController.DisplayHardwareSnapshot.unavailable();
+        sCalibratedLinearTarget = Float.NaN;
+        sAckRawInt = -1;
+        sReqRawInt = -1;
         sOverlayAnchorAttached = false;
+        BrightnessTileService.requestTileUpdate(appCtx);
         try {
             appCtx.stopService(new Intent(appCtx, BrightnessGuardService.class));
         } catch (Throwable ignored) {}
 
-        // Restore original settings off the main thread so privileged fallback never stalls UI
         ExecutorService restoreExec = Executors.newSingleThreadExecutor();
         restoreExec.execute(() -> {
             try {
@@ -323,11 +344,12 @@ public class BrightnessGuardService extends Service {
         }
         updateScreenInteractiveState();
 
-        promoteToForeground(Prefs.getBrightnessTargetFloat(this));
+        float targetPct = Prefs.getBrightnessTargetFloat(this);
+        int targetRaw = Prefs.getBrightnessTargetRawInt(this);
+        promoteToForeground(targetPct);
         registerWatchers();
 
-        float target = Prefs.getBrightnessTargetFloat(this);
-        applyTargetNow(target, true);
+        applyTargetAndCalibrate(targetPct, targetRaw, true);
 
         mainHandler.removeCallbacks(heartbeatRunnable);
         if (screenInteractive) {
@@ -353,108 +375,171 @@ public class BrightnessGuardService extends Service {
     }
 
     // =========================================================================
-    // Enforcement, Interception & Thermal Readout
+    // Enforcement, Calibration & Hardware Drift Audit
     // =========================================================================
 
-    private void applyTargetNow(float targetFloat, boolean updateNotif) {
-        float clamped = BrightnessLockController.clampTargetFloat(targetFloat);
-        syncOverlayAnchor(clamped);
+    private void applyTargetAndCalibrate(float perceptualTarget, int explicitRawInt, boolean updateNotif) {
+        float clampedPct = BrightnessLockController.clampTargetFloat(perceptualTarget);
+        float hlgFallbackLinear = BrightnessLockController.perceptualToLinearFloat(clampedPct, 0.01f, 1.0f);
+        float anchorLinear = Float.isFinite(sCalibratedLinearTarget) ? sCalibratedLinearTarget : hlgFallbackLinear;
+        syncOverlayAnchor(anchorLinear);
         lastSelfWriteUptimeMs = SystemClock.uptimeMillis();
         if (updateNotif) {
-            updateForegroundNotification(clamped);
+            updateForegroundNotification(clampedPct);
         }
+
         ExecutorService exec = workerExec;
         if (exec == null || exec.isShutdown()) return;
         exec.execute(() -> {
-            BrightnessLockController.ApplyOutcome out =
-                    BrightnessLockController.applyLockedBrightness(this, clamped, true);
+            // 1. Write Settings.System cleanly & read back ROM-acknowledged raw int (never fights LUT)
+            BrightnessLockController.WriteAck ack = BrightnessLockController.applyLockedBrightness(
+                    this, clampedPct, explicitRawInt, Float.NaN, false);
             lastSelfWriteUptimeMs = SystemClock.uptimeMillis();
-            sLastChannels = out.channelSummary;
+            sReqRawInt = ack.requestedRawInt;
+            sAckRawInt = ack.acknowledgedRawInt;
+            sPanelMaxInt = ack.maxInt;
+
+            // 2. If Shizuku / opt-in Root is available, read back the true DisplayPowerController
+            //    linear mScreenBrightness after a brief settle so we anchor to the ROM's EXACT curve!
+            if (Prefs.isBrightnessHwReinforceEnabled(this)
+                    && BrightnessLockController.hasPrivilegedShell(this)) {
+                try {
+                    Thread.sleep(130L);
+                } catch (InterruptedException ignored) {}
+                BrightnessLockController.DisplayHardwareSnapshot snap =
+                        BrightnessLockController.probeDisplayHardwareSync(this, hlgFallbackLinear);
+                sHardwareSnapshot = snap;
+                if (snap.valid && Float.isFinite(snap.actualLinear) && snap.actualLinear >= 0.01f) {
+                    if (!snap.thermalCapping) {
+                        sCalibratedLinearTarget = snap.actualLinear;
+                    } else {
+                        sCalibratedLinearTarget = hlgFallbackLinear;
+                    }
+                    final float syncedLinear = sCalibratedLinearTarget;
+                    mainHandler.post(() -> syncOverlayAnchor(syncedLinear));
+                }
+            } else {
+                sHardwareSnapshot = BrightnessLockController.DisplayHardwareSnapshot.unavailable();
+            }
+
             mainHandler.post(() -> dispatchStateToListeners(this));
         });
     }
 
-    private void verifyAndEnforceLockedBrightness(boolean countAsInterceptIfDrifted) {
+    private void verifySettingsAndEnforce(boolean countAsIntercept, boolean includeHardwareAudit) {
         if (!Prefs.isBrightnessLockEnabled(this)) {
             stopSelf();
             return;
         }
-        float target = Prefs.getBrightnessTargetFloat(this);
-        syncOverlayAnchor(target);
+        final float targetPct = Prefs.getBrightnessTargetFloat(this);
+        final int savedExplicitRaw = Prefs.getBrightnessTargetRawInt(this);
+        final float hlgFallbackLinear = BrightnessLockController.perceptualToLinearFloat(targetPct, 0.01f, 1.0f);
+        final float overlayLinear = Float.isFinite(sCalibratedLinearTarget) ? sCalibratedLinearTarget : hlgFallbackLinear;
+        syncOverlayAnchor(overlayLinear);
 
         ExecutorService exec = workerExec;
         if (exec == null || exec.isShutdown()) return;
         exec.execute(() -> {
-            BrightnessLockController.DriftStatus drift =
-                    BrightnessLockController.checkSystemDrift(this, target);
-            if (!drift.drifted) {
+            BrightnessLockController.CurrentBrightnessReading cur =
+                    BrightnessLockController.readCurrentSystemBrightness(this);
+            sPanelMaxInt = cur.maxInt;
+
+            int expectedRaw = (sAckRawInt >= cur.minInt && sAckRawInt <= cur.maxInt)
+                    ? sAckRawInt
+                    : (savedExplicitRaw >= cur.minInt && savedExplicitRaw <= cur.maxInt
+                            ? savedExplicitRaw
+                            : BrightnessLockController.perceptualToRawInt(targetPct, cur.minInt, cur.maxInt));
+
+            boolean wantDisableExtraDim = Prefs.isBrightnessDisableExtraDim(this);
+            boolean extraDimViolation = wantDisableExtraDim
+                    && cur.extraDimActive
+                    && (BrightnessLockController.hasWriteSecureSettings(this)
+                            || BrightnessLockController.hasPrivilegedShell(this));
+
+            boolean isSelfEcho = (cur.rawInt == sAckRawInt || cur.rawInt == sReqRawInt);
+            boolean rawDrifted = !isSelfEcho
+                    && BrightnessLockController.isRawIntDrifted(cur.rawInt, expectedRaw, cur.maxInt);
+            boolean rawDimmed = !isSelfEcho
+                    && BrightnessLockController.isRawIntDimmedBelow(cur.rawInt, expectedRaw, cur.maxInt);
+
+            boolean settingsNeedFix = cur.autoMode || extraDimViolation || rawDrifted;
+
+            // Optional Plane 2: Real DisplayPowerController hardware output audit via dumpsys display!
+            boolean hardwareSilentDim = false;
+            if (includeHardwareAudit
+                    && Prefs.isBrightnessHwReinforceEnabled(this)
+                    && BrightnessLockController.hasPrivilegedShell(this)) {
+                float expectedLinear = Float.isFinite(sCalibratedLinearTarget)
+                        ? sCalibratedLinearTarget
+                        : hlgFallbackLinear;
+                BrightnessLockController.DisplayHardwareSnapshot snap =
+                        BrightnessLockController.probeDisplayHardwareSync(this, expectedLinear);
+                sHardwareSnapshot = snap;
+
+                if (snap.valid && Float.isFinite(snap.actualLinear) && !snap.thermalCapping) {
+                    if (Float.isNaN(sCalibratedLinearTarget)) {
+                        sCalibratedLinearTarget = snap.actualLinear;
+                    } else if ((sCalibratedLinearTarget - snap.actualLinear) > HW_LINEAR_DRIFT_TOLERANCE) {
+                        // ColorOS / OEM silently lowered real hardware brightness without changing Settings!
+                        hardwareSilentDim = true;
+                    }
+                }
+            }
+
+            if (!settingsNeedFix && !hardwareSilentDim) {
+                mainHandler.post(() -> dispatchStateToListeners(this));
                 return;
             }
-            if (countAsInterceptIfDrifted && drift.dimmedLower) {
+
+            if (countAsIntercept && (cur.autoMode || extraDimViolation || rawDimmed || hardwareSilentDim)) {
                 sInterceptCount.incrementAndGet();
             }
+
             lastSelfWriteUptimeMs = SystemClock.uptimeMillis();
-            BrightnessLockController.ApplyOutcome out =
-                    BrightnessLockController.applyLockedBrightness(this, target, true);
+            BrightnessLockController.WriteAck ack = BrightnessLockController.applyLockedBrightness(
+                    this,
+                    targetPct,
+                    expectedRaw,
+                    sCalibratedLinearTarget,
+                    hardwareSilentDim || cur.autoMode || extraDimViolation);
             lastSelfWriteUptimeMs = SystemClock.uptimeMillis();
-            sLastChannels = out.channelSummary;
+            sReqRawInt = ack.requestedRawInt;
+            sAckRawInt = ack.acknowledgedRawInt;
+
             mainHandler.post(() -> {
-                updateForegroundNotification(target);
+                updateForegroundNotification(targetPct);
                 dispatchStateToListeners(this);
             });
         });
     }
 
     private void scheduleWakeAndDisplaySettle() {
-        float target = Prefs.getBrightnessTargetFloat(this);
-        applyTargetNow(target, false);
+        float targetPct = Prefs.getBrightnessTargetFloat(this);
+        int targetRaw = Prefs.getBrightnessTargetRawInt(this);
+        applyTargetAndCalibrate(targetPct, targetRaw, false);
         mainHandler.removeCallbacks(settleCheckRunnable);
-        mainHandler.postDelayed(settleCheckRunnable, 260L);
+        mainHandler.postDelayed(settleCheckRunnable, 280L);
         mainHandler.postDelayed(() -> {
             if (Prefs.isBrightnessLockEnabled(this) && screenInteractive) {
-                verifyAndEnforceLockedBrightness(true);
+                verifySettingsAndEnforce(true, true);
             }
-        }, 900L);
-    }
-
-    private void maybeProbeThermalCapAsync() {
-        if (!BrightnessLockController.hasPrivilegedShell(this)) {
-            if (sThermalCap.active) {
-                sThermalCap = BrightnessLockController.ThermalCapInfo.none();
-                dispatchStateToListeners(this);
-            }
-            return;
-        }
-        long now = SystemClock.uptimeMillis();
-        if (now - lastThermalProbeUptimeMs < THERMAL_PROBE_INTERVAL_MS) {
-            return;
-        }
-        lastThermalProbeUptimeMs = now;
-        final float target = Prefs.getBrightnessTargetFloat(this);
-        ExecutorService exec = workerExec;
-        if (exec == null || exec.isShutdown()) return;
-        exec.execute(() -> {
-            BrightnessLockController.ThermalCapInfo next =
-                    BrightnessLockController.probeThermalCapSync(this, target);
-            BrightnessLockController.ThermalCapInfo prev = sThermalCap;
-            boolean changed = prev.active != next.active
-                    || (next.active && Math.abs(prev.capFloat - next.capFloat) > 0.02f);
-            sThermalCap = next;
-            if (changed) {
-                mainHandler.post(() -> dispatchStateToListeners(this));
-            }
-        });
+        }, 950L);
     }
 
     // =========================================================================
-    // Optional 1x1 Transparent Anti-App-Dim Overlay Anchor
+    // Optional 1x1 Transparent Anti-App-Dim Overlay Anchor (User-Controlled)
     // =========================================================================
 
-    private void syncOverlayAnchor(float targetFloat) {
-        if (!Settings.canDrawOverlays(this)) {
+    private void syncOverlayAnchor(float linearBrightness) {
+        boolean wantOverlay = Prefs.isBrightnessOverlayGuardEnabled(this)
+                && Settings.canDrawOverlays(this);
+        if (!wantOverlay) {
             detachOverlayAnchor();
             return;
         }
+        float safeLinear = Float.isFinite(linearBrightness)
+                ? Math.max(0.01f, Math.min(1.0f, linearBrightness))
+                : 0.35f;
         try {
             if (windowManager == null) {
                 windowManager = (WindowManager) getSystemService(Context.WINDOW_SERVICE);
@@ -480,15 +565,13 @@ public class BrightnessGuardService extends Service {
                 overlayLp.gravity = Gravity.TOP | Gravity.LEFT;
                 overlayLp.x = 0;
                 overlayLp.y = 0;
-                // Keep window alpha=1.0 on a Color.TRANSPARENT 1x1 pixel so WMS considers the
-                // window visible when evaluating screenBrightness override while drawing nothing.
                 overlayLp.alpha = 1.0f;
-                overlayLp.screenBrightness = targetFloat;
+                overlayLp.screenBrightness = safeLinear;
                 overlayLp.setTitle("SmoothNyaBrightnessAnchor");
                 windowManager.addView(overlayAnchorView, overlayLp);
                 sOverlayAnchorAttached = true;
-            } else if (Math.abs(overlayLp.screenBrightness - targetFloat) > 0.002f) {
-                overlayLp.screenBrightness = targetFloat;
+            } else if (Math.abs(overlayLp.screenBrightness - safeLinear) > 0.002f) {
+                overlayLp.screenBrightness = safeLinear;
                 windowManager.updateViewLayout(overlayAnchorView, overlayLp);
             }
         } catch (Throwable ignored) {
@@ -521,10 +604,6 @@ public class BrightnessGuardService extends Service {
                         brightnessObserver);
                 cr.registerContentObserver(
                         Settings.System.getUriFor(Settings.System.SCREEN_BRIGHTNESS_MODE),
-                        false,
-                        brightnessObserver);
-                cr.registerContentObserver(
-                        Settings.System.getUriFor(BrightnessLockController.KEY_SCREEN_BRIGHTNESS_FLOAT),
                         false,
                         brightnessObserver);
                 cr.registerContentObserver(
@@ -589,24 +668,22 @@ public class BrightnessGuardService extends Service {
         }
     }
 
-    private void promoteToForeground(float targetFloat) {
+    private void promoteToForeground(float targetPct) {
         try {
             ensureChannel();
-            Notification notif = buildNotification(targetFloat);
+            Notification notif = buildNotification(targetPct);
             if (Build.VERSION.SDK_INT >= 34) {
                 startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
             } else {
                 startForeground(NOTIF_ID, notif);
             }
             foregroundPromoted = true;
-        } catch (Throwable ignored) {
-            // Gracefully stay as normal service if OEM blocks FGS
-        }
+        } catch (Throwable ignored) {}
     }
 
-    private void updateForegroundNotification(float targetFloat) {
+    private void updateForegroundNotification(float targetPct) {
         if (!foregroundPromoted) return;
-        int pct = BrightnessLockController.floatToPercent(targetFloat);
+        int pct = BrightnessLockController.floatToPercent(targetPct);
         int intercepts = sInterceptCount.get();
         if (pct == lastNotifPercent && intercepts == lastNotifIntercepts) {
             return;
@@ -614,7 +691,7 @@ public class BrightnessGuardService extends Service {
         try {
             NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
             if (nm != null) {
-                nm.notify(NOTIF_ID, buildNotification(targetFloat));
+                nm.notify(NOTIF_ID, buildNotification(targetPct));
             }
         } catch (Throwable ignored) {}
     }
@@ -649,8 +726,8 @@ public class BrightnessGuardService extends Service {
     }
 
     @SuppressWarnings("deprecation")
-    private Notification buildNotification(float targetFloat) {
-        int pct = BrightnessLockController.floatToPercent(targetFloat);
+    private Notification buildNotification(float targetPct) {
+        int pct = BrightnessLockController.floatToPercent(targetPct);
         int intercepts = sInterceptCount.get();
         lastNotifPercent = pct;
         lastNotifIntercepts = intercepts;
@@ -672,7 +749,7 @@ public class BrightnessGuardService extends Service {
         Notification.Builder b = Build.VERSION.SDK_INT >= 26
                 ? new Notification.Builder(this, CHANNEL_ID)
                 : new Notification.Builder(this);
-        return b.setSmallIcon(R.drawable.ic_qs_hz)
+        return b.setSmallIcon(R.drawable.ic_nav_brightness)
                 .setContentTitle("丝滑喵 · 亮度已锁定 " + pct + "%")
                 .setContentText(sub)
                 .setOngoing(true)
@@ -685,11 +762,11 @@ public class BrightnessGuardService extends Service {
         boolean locked = Prefs.isBrightnessLockEnabled(ctx);
         float target = Prefs.getBrightnessTargetFloat(ctx);
         int count = sInterceptCount.get();
-        BrightnessLockController.ThermalCapInfo cap = sThermalCap;
-        String channels = getLastActiveChannels(ctx);
+        BrightnessLockController.DisplayHardwareSnapshot snap = sHardwareSnapshot;
+        String channels = BrightnessLockController.describeActiveChannels(ctx);
         for (GuardListener l : LISTENERS) {
             try {
-                l.onBrightnessGuardStateChanged(locked, target, count, cap, channels);
+                l.onBrightnessGuardStateChanged(locked, target, count, snap, channels);
             } catch (Throwable ignored) {}
         }
     }

@@ -27,7 +27,10 @@ public class BootReceiver extends BroadcastReceiver {
                     && Prefs.isBrightnessLockEnabled(context)
                     && (BrightnessLockController.canWriteSystemSettings(context)
                     || BrightnessLockController.hasPrivilegedShell(context))) {
-                BrightnessGuardService.startOrUpdate(context, Prefs.getBrightnessTargetFloat(context));
+                BrightnessGuardService.startOrUpdate(
+                        context,
+                        Prefs.getBrightnessTargetFloat(context),
+                        Prefs.getBrightnessTargetRawInt(context));
             }
             if (Prefs.isAutoRestoreOnBoot(context)
                     && Prefs.getTargetRateId(context) != Prefs.RATE_AUTO) {

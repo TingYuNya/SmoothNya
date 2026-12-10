@@ -109,4 +109,16 @@ License:  Apache License 2.0
 Copyright (C) The Android Open Source Project
 
 Referenced for DisplayModeDirector, GameManagerService, WindowManagerShellCommand,
-MediaProjection, SurfaceFlinger Scheduler, and AHardwareBuffer specifications.
+MediaProjection, SurfaceFlinger Scheduler, AHardwareBuffer, and SettingsLib
+BrightnessUtils Hybrid Log-Gamma (HLG) brightness curve specifications.
+
+------------------------------------------------------------------------
+10. Tideo-Auto-Brightness & Auto-Shine
+------------------------------------------------------------------------
+Sources:  https://github.com/faded-penguin021/Tideo-Auto-Brightness (MIT)
+          https://github.com/Valent-in/Auto-Shine (GPL-3.0)
+Licenses: MIT License / GNU General Public License v3.0
+
+Referenced for write-then-readback brightness echo suppression (DC-002),
+dumpsys display real hardware brightness & HBM-boundary parsing, optional
+panel scale ceiling calibration, and unlock/wake brightness restoration patterns.

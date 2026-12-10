@@ -57,6 +57,7 @@ import com.hzlock.coloros.core.permission.BackendManager;
 import com.hzlock.coloros.core.permission.ExecResult;
 import com.hzlock.coloros.ui.BrightnessGuardService;
 import com.hzlock.coloros.ui.BrightnessLockController;
+import com.hzlock.coloros.ui.BrightnessTileService;
 import com.hzlock.coloros.ui.DeviceCompatActivity;
 import com.hzlock.coloros.ui.FpsChartView;
 import com.hzlock.coloros.ui.FpsOverlayService;
@@ -78,12 +79,13 @@ public class MainActivity extends Activity {
     private static final String GITHUB_REPO_URL = "https://github.com/TingYuNya/SmoothNya";
     private static final String AUTHOR_NAME = "TingYuNya";
 
-    // 3-Tab Floating Capsule Bottom Navigation: Refresh · Monitor · Settings
+    // 4-Tab Floating Capsule Bottom Navigation: Refresh · Brightness · Monitor · Settings
     private static final String STATE_ACTIVE_TAB = "smoothnya_active_tab";
     private static final int TAB_REFRESH = 0;
-    private static final int TAB_MONITOR = 1;
-    private static final int TAB_SETTINGS = 2;
-    private static final int TAB_COUNT = 3;
+    private static final int TAB_BRIGHTNESS = 1;
+    private static final int TAB_MONITOR = 2;
+    private static final int TAB_SETTINGS = 3;
+    private static final int TAB_COUNT = 4;
 
     // Mode grid column styles: 1-col (narrow split), 2-col (phone/cover), 4-col (unfolded/tablet)
     private static final int GRID_COLS_1 = 1;
@@ -122,6 +124,7 @@ public class MainActivity extends Activity {
 
     // Tab body containers
     private LinearLayout secRefreshTab;
+    private LinearLayout secBrightnessTab;
     private LinearLayout secMonitorTab;
     private LinearLayout secSettingsTab;
 
@@ -154,16 +157,27 @@ public class MainActivity extends Activity {
     private HyperSwitch swDisableAdfr;
     private HyperSwitch swPowerSaveDisable;
 
-    // Tab 0 Brightness Lock controls
+    // Tab 1 (Brightness) controls
     private static final int[] BRIGHTNESS_PRESETS = new int[]{30, 50, 80, 100};
+    private static final int[] SCALE_OVERRIDE_VALUES = new int[]{0, 255, 1023, 2047, 4095, 8191, 16383};
+    private TextView tvBrightnessHeroVal;
+    private TextView tvBrightnessHeroPill;
+    private TextView tvBrightnessHeroSummary;
     private HyperSwitch swBrightnessLock;
     private TextView tvBrightnessLockSub;
     private TextView tvBrightnessPercent;
     private SeekBar sbBrightness;
     private TextView tvBrightnessGuardNote;
+    private HyperSwitch swBrightnessHwReinforce;
+    private HyperSwitch swBrightnessOverlayGuard;
+    private HyperSwitch swBrightnessDisableExtraDim;
+    private TextView tvBrightnessScaleHint;
+    private TextView tvBrightnessDiagLine;
     private final TextView[] brightnessPresetChips = new TextView[BRIGHTNESS_PRESETS.length];
     private boolean pendingBrightnessLockAfterPerm = false;
+    private boolean pendingBrightnessOverlayAfterPerm = false;
     private boolean updatingBrightnessSeekbar = false;
+    private boolean brightnessSeekbarDragging = false;
     private int lastSentDragPercent = -1;
 
     // Tab 1 (Monitor: Live FPS HUD + Curve + Recorder + History Export)
@@ -237,7 +251,9 @@ public class MainActivity extends Activity {
         @Override
         public void run() {
             updateLiveDisplayReadout();
-            if (activeTab == TAB_MONITOR && FpsOverlayService.isRecording()) {
+            if (activeTab == TAB_BRIGHTNESS && !brightnessSeekbarDragging) {
+                refreshBrightnessLockUi();
+            } else if (activeTab == TAB_MONITOR && FpsOverlayService.isRecording()) {
                 updateMonitorHeaderAndControls();
             }
             handler.postDelayed(this, 450);
@@ -412,13 +428,21 @@ public class MainActivity extends Activity {
                 && (BrightnessLockController.canWriteSystemSettings(this)
                 || BrightnessLockController.hasPrivilegedShell(this))) {
             pendingBrightnessLockAfterPerm = false;
-            BrightnessGuardService.startOrUpdate(this, Prefs.getBrightnessTargetFloat(this));
+            BrightnessGuardService.startOrUpdate(
+                    this, Prefs.getBrightnessTargetFloat(this), Prefs.getBrightnessTargetRawInt(this));
             Toast.makeText(this, "已开启亮度锁定（实时防自动与后台偷降）", Toast.LENGTH_SHORT).show();
         } else if (Prefs.isBrightnessLockEnabled(this)
                 && !BrightnessGuardService.isRunning()
                 && (BrightnessLockController.canWriteSystemSettings(this)
                 || BrightnessLockController.hasPrivilegedShell(this))) {
-            BrightnessGuardService.startOrUpdate(this, Prefs.getBrightnessTargetFloat(this));
+            BrightnessGuardService.startOrUpdate(
+                    this, Prefs.getBrightnessTargetFloat(this), Prefs.getBrightnessTargetRawInt(this));
+        }
+        if (pendingBrightnessOverlayAfterPerm && Settings.canDrawOverlays(this)) {
+            pendingBrightnessOverlayAfterPerm = false;
+            Prefs.setBrightnessOverlayGuardEnabled(this, true);
+            BrightnessGuardService.refreshGuardOptions(this);
+            Toast.makeText(this, "已开启防应用窗口降亮锚点", Toast.LENGTH_SHORT).show();
         }
         refreshBrightnessLockUi();
         if (activeTab == TAB_MONITOR) {
@@ -819,6 +843,7 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         buildRefreshTab();
+        buildBrightnessTab();
         buildMonitorTab();
         buildSettingsTab();
 
@@ -838,7 +863,7 @@ public class MainActivity extends Activity {
         // Animated Sliding-Pill Floating Capsule Navigation Bar
         buildFloatingNavCapsule();
         FrameLayout.LayoutParams capLp = new FrameLayout.LayoutParams(
-                dp(284), dp(62), Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+                dp(324), dp(62), Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
         capLp.bottomMargin = dp(14);
         rootView.addView(floatingNavCapsule, capLp);
 
@@ -935,20 +960,21 @@ public class MainActivity extends Activity {
             }
         });
 
-        // Layer B: 3 Equal-Width Interactive Tab Buttons
+        // Layer B: 4 Equal-Width Interactive Tab Buttons
         LinearLayout tabRow = new LinearLayout(this);
         tabRow.setOrientation(LinearLayout.HORIZONTAL);
         tabRow.setGravity(Gravity.CENTER_VERTICAL);
         navCapsuleTrack.addView(tabRow, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        final String[] labels = new String[]{"刷新率", "监控", "设置"};
+        final String[] labels = new String[]{"刷新率", "亮度", "监控", "设置"};
         final int[] icons = new int[]{
                 R.drawable.ic_qs_hz,         // Iconic SmoothNya cat-ear headphone Hz tile emblem!
+                R.drawable.ic_nav_brightness,
                 R.drawable.ic_nav_monitor,
                 R.drawable.ic_nav_settings
         };
-        final int[] iconSizesDp = new int[]{21, 20, 19};
+        final int[] iconSizesDp = new int[]{21, 20, 20, 19};
 
         for (int i = 0; i < TAB_COUNT; i++) {
             final int tabIdx = i;
@@ -1008,7 +1034,9 @@ public class MainActivity extends Activity {
         updateTopBarScrollAlpha(0);
         syncDashboardWatchingState();
 
-        if (activeTab == TAB_MONITOR) {
+        if (activeTab == TAB_BRIGHTNESS) {
+            refreshBrightnessLockUi();
+        } else if (activeTab == TAB_MONITOR) {
             reloadSavedSessionsAsync();
             refreshMonitorTabFull();
         } else if (activeTab == TAB_SETTINGS) {
@@ -1132,6 +1160,11 @@ public class MainActivity extends Activity {
     private void updateHeaderTextForTab() {
         if (tvLargeTitle == null || tvTopBarTitle == null || tvSub == null) return;
         switch (activeTab) {
+            case TAB_BRIGHTNESS:
+                tvLargeTitle.setText("亮度锁定");
+                tvTopBarTitle.setText("亮度锁定");
+                tvSub.setText("HLG 感知校准 · 实时拦截自动与后台偷降亮度");
+                break;
             case TAB_MONITOR:
                 tvLargeTitle.setText("帧率监控");
                 tvTopBarTitle.setText("帧率监控");
@@ -1175,6 +1208,9 @@ public class MainActivity extends Activity {
         mountedTab = activeTab;
         tabBodyHost.removeAllViews();
         switch (activeTab) {
+            case TAB_BRIGHTNESS:
+                tabBodyHost.addView(secBrightnessTab);
+                break;
             case TAB_MONITOR:
                 tabBodyHost.addView(secMonitorTab);
                 break;
@@ -1297,8 +1333,6 @@ public class MainActivity extends Activity {
 
         secRefreshTab.addView(modeCard, cardMargin(0, 14));
 
-        buildBrightnessLockSection();
-
         secRefreshTab.addView(createSectionHeader("锁帧选项"));
         LinearLayout strategyCard = createHyperCard();
         boolean hasVrr = RefreshController.hasVrrService();
@@ -1347,11 +1381,76 @@ public class MainActivity extends Activity {
         secRefreshTab.addView(strategyCard, cardMargin(0, 14));
     }
 
-    private void buildBrightnessLockSection() {
-        secRefreshTab.addView(createSectionHeader("亮度锁定"));
-        LinearLayout card = createHyperCard();
+    // =========================================================================
+    // Tab 1: Brightness Lock (HLG Perceptual Curve, Anti-Stealth-Dim & Calibration)
+    // =========================================================================
 
-        // Top switch row with live subtitle reference
+    private void buildBrightnessTab() {
+        secBrightnessTab = new LinearLayout(this);
+        secBrightnessTab.setOrientation(LinearLayout.VERTICAL);
+
+        // Card 1: Live Brightness Hero Readout (mirrors Tab 0 Hero visual hierarchy)
+        LinearLayout bHero = createHyperCard();
+        bHero.setPadding(dp(20), dp(18), dp(20), dp(16));
+
+        LinearLayout bHeroTop = new LinearLayout(this);
+        bHeroTop.setOrientation(LinearLayout.HORIZONTAL);
+        bHeroTop.setGravity(Gravity.CENTER_VERTICAL);
+
+        LinearLayout bValGroup = new LinearLayout(this);
+        bValGroup.setOrientation(LinearLayout.HORIZONTAL);
+        bValGroup.setGravity(Gravity.BOTTOM);
+
+        tvBrightnessHeroVal = new TextView(this);
+        tvBrightnessHeroVal.setText("--");
+        tvBrightnessHeroVal.setTextSize(46);
+        tvBrightnessHeroVal.setSingleLine(true);
+        tvBrightnessHeroVal.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        tvBrightnessHeroVal.setFontFeatureSettings("tnum");
+        tvBrightnessHeroVal.setTextColor(colorTextPrimary);
+        bValGroup.addView(tvBrightnessHeroVal);
+
+        TextView tvPctUnit = new TextView(this);
+        tvPctUnit.setText(" %");
+        tvPctUnit.setTextSize(16);
+        tvPctUnit.setSingleLine(true);
+        tvPctUnit.setTextColor(colorTextSecondary);
+        LinearLayout.LayoutParams pctUnitLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        pctUnitLp.bottomMargin = dp(6);
+        bValGroup.addView(tvPctUnit, pctUnitLp);
+
+        bHeroTop.addView(bValGroup);
+        bHeroTop.addView(new View(this), new LinearLayout.LayoutParams(dp(8), 1, 1f));
+
+        tvBrightnessHeroPill = new TextView(this);
+        tvBrightnessHeroPill.setText("未锁定");
+        tvBrightnessHeroPill.setTextSize(12.5f);
+        tvBrightnessHeroPill.setSingleLine(true);
+        tvBrightnessHeroPill.setEllipsize(TextUtils.TruncateAt.END);
+        tvBrightnessHeroPill.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        tvBrightnessHeroPill.setPadding(dp(12), dp(6), dp(12), dp(6));
+        bHeroTop.addView(tvBrightnessHeroPill);
+
+        bHero.addView(bHeroTop);
+
+        tvBrightnessHeroSummary = new TextView(this);
+        tvBrightnessHeroSummary.setText("正在读取当前屏幕亮度与面板满程…");
+        tvBrightnessHeroSummary.setTextSize(12.5f);
+        tvBrightnessHeroSummary.setSingleLine(true);
+        tvBrightnessHeroSummary.setEllipsize(TextUtils.TruncateAt.END);
+        tvBrightnessHeroSummary.setTextColor(colorTextSecondary);
+        LinearLayout.LayoutParams bSumLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        bSumLp.topMargin = dp(8);
+        bHero.addView(tvBrightnessHeroSummary, bSumLp);
+
+        secBrightnessTab.addView(bHero, cardMargin(0, 14));
+
+        // Card 2: Lock Switch + HLG Slider + Sync Current + Quick Presets
+        secBrightnessTab.addView(createSectionHeader("亮度控制与锁定"));
+        LinearLayout lockCard = createHyperCard();
+
         LinearLayout topRow = new LinearLayout(this);
         topRow.setOrientation(LinearLayout.HORIZONTAL);
         topRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -1374,7 +1473,7 @@ public class MainActivity extends Activity {
         topTexts.addView(tvTitle);
 
         tvBrightnessLockSub = new TextView(this);
-        tvBrightnessLockSub.setText("防自动亮度、应用与系统后台偷偷降低亮度");
+        tvBrightnessLockSub.setText("关闭自动亮度，实时拦截系统与后台偷降");
         tvBrightnessLockSub.setTextSize(12.5f);
         tvBrightnessLockSub.setLineSpacing(dpf(1.5f), 1f);
         tvBrightnessLockSub.setTextColor(colorTextSecondary);
@@ -1389,10 +1488,9 @@ public class MainActivity extends Activity {
         swBrightnessLock.setTheme(darkMode, colorAccent);
         topRow.addView(swBrightnessLock);
         topRow.setOnClickListener(v -> swBrightnessLock.performClick());
-        card.addView(topRow);
-        card.addView(createHairlineDivider(18));
+        lockCard.addView(topRow);
+        lockCard.addView(createHairlineDivider(18));
 
-        // Slider + Presets + Active Guard Channels
         LinearLayout body = new LinearLayout(this);
         body.setOrientation(LinearLayout.VERTICAL);
         body.setPadding(dp(18), dp(12), dp(18), dp(14));
@@ -1402,7 +1500,7 @@ public class MainActivity extends Activity {
         labelRow.setGravity(Gravity.CENTER_VERTICAL);
 
         TextView tvTargetLbl = new TextView(this);
-        tvTargetLbl.setText("目标亮度");
+        tvTargetLbl.setText("锁定目标");
         tvTargetLbl.setTextSize(13.5f);
         tvTargetLbl.setTextColor(colorTextSecondary);
         labelRow.addView(tvTargetLbl, new LinearLayout.LayoutParams(
@@ -1430,16 +1528,17 @@ public class MainActivity extends Activity {
         btnSyncCurrent.setFocusable(true);
         btnSyncCurrent.setOnClickListener(v -> {
             v.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK);
-            float cur = BrightnessLockController.readCurrentNormalizedBrightness(this);
-            int pct = BrightnessLockController.floatToPercent(cur);
-            onBrightnessTargetPicked(pct, true);
-            Toast.makeText(this, "已同步当前屏幕亮度：" + pct + "%", Toast.LENGTH_SHORT).show();
+            BrightnessLockController.CurrentBrightnessReading cur =
+                    BrightnessLockController.readCurrentSystemBrightness(this);
+            int pct = BrightnessLockController.floatToPercent(cur.perceptualFraction);
+            onBrightnessTargetPicked(pct, cur.rawInt, true);
+            Toast.makeText(this, "已无损同步当前亮度：" + pct + "%（原始值 " + cur.rawInt + "）", Toast.LENGTH_SHORT).show();
         });
         labelRow.addView(btnSyncCurrent);
         body.addView(labelRow);
 
         sbBrightness = new SeekBar(this);
-        sbBrightness.setMax(95); // 5% .. 100% (safe floor prevents accidental 0% blackout)
+        sbBrightness.setMax(95); // 5% .. 100% safe range
         sbBrightness.setProgressTintList(ColorStateList.valueOf(colorAccent));
         sbBrightness.setThumbTintList(ColorStateList.valueOf(colorAccent));
         sbBrightness.setProgressBackgroundTintList(
@@ -1461,24 +1560,27 @@ public class MainActivity extends Activity {
                 if (fromUser) {
                     float f = BrightnessLockController.percentToFloat(pct);
                     Prefs.setBrightnessTargetFloat(MainActivity.this, f);
+                    Prefs.setBrightnessTargetRawInt(MainActivity.this, -1);
                     if (Prefs.isBrightnessLockEnabled(MainActivity.this)
                             && Math.abs(pct - lastSentDragPercent) >= 2) {
                         lastSentDragPercent = pct;
-                        BrightnessGuardService.startOrUpdate(MainActivity.this, f);
+                        BrightnessGuardService.startOrUpdate(MainActivity.this, f, -1);
                     }
                 }
             }
 
             @Override
             public void onStartTrackingTouch(SeekBar seekBar) {
+                brightnessSeekbarDragging = true;
                 lastSentDragPercent = seekBar.getProgress() + 5;
             }
 
             @Override
             public void onStopTrackingTouch(SeekBar seekBar) {
+                brightnessSeekbarDragging = false;
                 int pct = seekBar.getProgress() + 5;
                 lastSentDragPercent = pct;
-                onBrightnessTargetPicked(pct, false);
+                onBrightnessTargetPicked(pct, -1, false);
             }
         });
 
@@ -1497,7 +1599,7 @@ public class MainActivity extends Activity {
             chip.setFocusable(true);
             chip.setOnClickListener(v -> {
                 v.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK);
-                onBrightnessTargetPicked(presetPct, true);
+                onBrightnessTargetPicked(presetPct, -1, true);
             });
             LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(
                     0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
@@ -1516,8 +1618,115 @@ public class MainActivity extends Activity {
         noteLp.topMargin = dp(10);
         body.addView(tvBrightnessGuardNote, noteLp);
 
-        card.addView(body);
-        secRefreshTab.addView(card, cardMargin(0, 14));
+        lockCard.addView(body);
+        secBrightnessTab.addView(lockCard, cardMargin(0, 14));
+
+        // Card 3: Anti-Stealth-Dim Protection Layers
+        secBrightnessTab.addView(createSectionHeader("防偷降策略"));
+        LinearLayout guardCard = createHyperCard();
+
+        swBrightnessHwReinforce = new HyperSwitch(this);
+        swBrightnessHwReinforce.setTheme(darkMode, colorAccent);
+        guardCard.addView(createHyperSwitchRow(
+                "底层硬件复核（Shizuku / Root）",
+                "比对系统实际输出亮度并用 cmd display 强制拉回，专治不改系统设置的暗中降亮",
+                swBrightnessHwReinforce, true, false));
+        guardCard.addView(createHairlineDivider(18));
+
+        swBrightnessOverlayGuard = new HyperSwitch(this);
+        swBrightnessOverlayGuard.setTheme(darkMode, colorAccent);
+        guardCard.addView(createHyperSwitchRow(
+                "防应用窗口降亮",
+                "挂载 1×1 透明不可触摸悬浮锚点（HLG 校准），压制视频或游戏应用强制拉暗当前窗口",
+                swBrightnessOverlayGuard, false, false));
+        guardCard.addView(createHairlineDivider(18));
+
+        swBrightnessDisableExtraDim = new HyperSwitch(this);
+        swBrightnessDisableExtraDim.setTheme(darkMode, colorAccent);
+        guardCard.addView(createHyperSwitchRow(
+                "锁定期间禁用极暗模式",
+                "自动关闭系统「极暗 / 降低白点值」，解锁后还原（需持久权限或 Shizuku）",
+                swBrightnessDisableExtraDim, false, true));
+
+        secBrightnessTab.addView(guardCard, cardMargin(0, 14));
+
+        // Card 4: Panel Scale Calibration, QS Tile & Honest Hardware Readout
+        secBrightnessTab.addView(createSectionHeader("面板校准与快捷方式"));
+        LinearLayout calCard = createHyperCard();
+
+        View scaleRow = createHyperChevronRow(
+                "面板亮度满程校准",
+                "若滑块比例与系统亮度条偏差，可手动指定本机硬件满程（参考 Tideo 校准方案）",
+                "自动",
+                v -> {
+                    v.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK);
+                    showBrightnessScaleDialog();
+                },
+                true, false);
+        tvBrightnessScaleHint = (TextView) scaleRow.getTag();
+        calCard.addView(scaleRow);
+        calCard.addView(createHairlineDivider(18));
+
+        calCard.addView(createHyperChevronRow(
+                "添加亮度快捷磁贴",
+                "在下拉控制中心一键锁定/解锁当前屏幕亮度",
+                "添加",
+                v -> {
+                    v.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK);
+                    requestAddBrightnessQsTile();
+                },
+                false, false));
+        calCard.addView(createHairlineDivider(18));
+
+        tvBrightnessDiagLine = new TextView(this);
+        tvBrightnessDiagLine.setTextSize(11.5f);
+        tvBrightnessDiagLine.setLineSpacing(dpf(2f), 1f);
+        tvBrightnessDiagLine.setTextColor(colorTextSecondary);
+        tvBrightnessDiagLine.setPadding(dp(18), dp(12), dp(18), dp(14));
+        tvBrightnessDiagLine.setText("底层诊断：授权 Shizuku / Root 并开启锁定后可实时查看硬件亮度输出与温控上限");
+        calCard.addView(tvBrightnessDiagLine);
+
+        secBrightnessTab.addView(calCard, cardMargin(0, 14));
+    }
+
+    private void showBrightnessScaleDialog() {
+        BrightnessLockController.BrightnessRange curRange =
+                BrightnessLockController.detectBrightnessRange(this);
+        int curOverride = Prefs.getBrightnessScaleOverride(this);
+        String[] labels = new String[]{
+                "自动识别（当前：" + curRange.maxInt + "）",
+                "255（标准 AOSP 8-bit）",
+                "1023（10-bit 面板）",
+                "2047（11-bit 面板）",
+                "4095（常见 ColorOS / HyperOS 12-bit）",
+                "8191（旗舰高阶 13-bit 面板）",
+                "16383（14-bit 面板）"
+        };
+        int checked = 0;
+        for (int i = 0; i < SCALE_OVERRIDE_VALUES.length; i++) {
+            if (SCALE_OVERRIDE_VALUES[i] == curOverride) {
+                checked = i;
+                break;
+            }
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("面板亮度满程校准")
+                .setSingleChoiceItems(labels, checked, (dialog, which) -> {
+                    int chosen = SCALE_OVERRIDE_VALUES[which];
+                    Prefs.setBrightnessScaleOverride(this, chosen);
+                    Prefs.setBrightnessTargetRawInt(this, -1);
+                    if (Prefs.isBrightnessLockEnabled(this)) {
+                        BrightnessGuardService.refreshGuardOptions(this);
+                    }
+                    refreshBrightnessLockUi();
+                    Toast.makeText(
+                            this,
+                            chosen == 0 ? "已切回自动识别满程" : ("已设置面板满程为 " + chosen),
+                            Toast.LENGTH_SHORT).show();
+                    dialog.dismiss();
+                })
+                .setNegativeButton("取消", null)
+                .show();
     }
 
     private void onBrightnessLockToggled(boolean enable) {
@@ -1540,7 +1749,8 @@ public class MainActivity extends Activity {
                 return;
             }
             float target = Prefs.getBrightnessTargetFloat(this);
-            BrightnessGuardService.startOrUpdate(this, target);
+            int explicitRaw = Prefs.getBrightnessTargetRawInt(this);
+            BrightnessGuardService.startOrUpdate(this, target, explicitRaw);
             refreshBrightnessLockUi();
             updateLiveDisplayReadout();
             Toast.makeText(
@@ -1556,9 +1766,33 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void onBrightnessTargetPicked(int pct, boolean updateSeekBar) {
+    private void onBrightnessOverlayGuardToggled(boolean enable) {
+        if (enable && !Settings.canDrawOverlays(this)) {
+            if (swBrightnessOverlayGuard != null) {
+                swBrightnessOverlayGuard.setOnCheckedChangeListener(null);
+                swBrightnessOverlayGuard.setChecked(false, false);
+                swBrightnessOverlayGuard.setOnCheckedChangeListener(
+                        (sw, c) -> onBrightnessOverlayGuardToggled(c));
+            }
+            pendingBrightnessOverlayAfterPerm = true;
+            new AlertDialog.Builder(this)
+                    .setTitle("需要「悬浮窗」权限")
+                    .setMessage("防应用窗口降亮会在屏幕左上角挂载 1×1 完全透明不可触摸锚点，压制视频与游戏应用单独拉暗当前窗口。")
+                    .setPositiveButton("去授权", (d, w) -> openOverlayPermissionSettings())
+                    .setNegativeButton("取消", (d, w) -> pendingBrightnessOverlayAfterPerm = false)
+                    .show();
+            return;
+        }
+        pendingBrightnessOverlayAfterPerm = false;
+        Prefs.setBrightnessOverlayGuardEnabled(this, enable);
+        BrightnessGuardService.refreshGuardOptions(this);
+        refreshBrightnessLockUi();
+    }
+
+    private void onBrightnessTargetPicked(int pct, int explicitRawInt, boolean updateSeekBar) {
         float target = BrightnessLockController.percentToFloat(pct);
         Prefs.setBrightnessTargetFloat(this, target);
+        Prefs.setBrightnessTargetRawInt(this, explicitRawInt);
         if (updateSeekBar && sbBrightness != null) {
             updatingBrightnessSeekbar = true;
             sbBrightness.setProgress(Math.max(0, Math.min(95, pct - 5)));
@@ -1569,7 +1803,7 @@ public class MainActivity extends Activity {
         }
         updateBrightnessPresetChipStyles(pct);
         if (Prefs.isBrightnessLockEnabled(this)) {
-            BrightnessGuardService.startOrUpdate(this, target);
+            BrightnessGuardService.startOrUpdate(this, target, explicitRawInt);
             refreshBrightnessLockUi();
             updateLiveDisplayReadout();
         }
@@ -1594,56 +1828,165 @@ public class MainActivity extends Activity {
         if (swBrightnessLock == null || sbBrightness == null || tvBrightnessPercent == null) return;
         boolean locked = Prefs.isBrightnessLockEnabled(this);
         float target = Prefs.getBrightnessTargetFloat(this);
-        int pct = BrightnessLockController.floatToPercent(target);
+        int targetPct = BrightnessLockController.floatToPercent(target);
 
+        BrightnessLockController.CurrentBrightnessReading live =
+                BrightnessLockController.readCurrentSystemBrightness(this);
+        int livePct = BrightnessLockController.floatToPercent(live.perceptualFraction);
+        int intercepts = BrightnessGuardService.getInterceptCount();
+        BrightnessLockController.DisplayHardwareSnapshot hw = BrightnessGuardService.getHardwareSnapshot();
+
+        // 1. Hero live readout
+        if (tvBrightnessHeroVal != null) {
+            int displayPct = livePct;
+            if (hw != null && hw.valid && Float.isFinite(hw.actualLinear)) {
+                displayPct = Math.round(BrightnessLockController.linearFloatToPerceptual(
+                        hw.actualLinear, 0.01f, 1.0f) * 100f);
+            }
+            tvBrightnessHeroVal.setText(String.valueOf(Math.max(0, Math.min(100, displayPct))));
+        }
+        if (tvBrightnessHeroPill != null) {
+            if (!locked) {
+                tvBrightnessHeroPill.setText(live.autoMode ? "系统自动" : "手动模式");
+                tvBrightnessHeroPill.setTextColor(colorTextSecondary);
+                tvBrightnessHeroPill.setBackground(roundBg(colorPillInactive, 16, 0f, 0));
+            } else if (hw != null && hw.thermalCapping && Float.isFinite(hw.brightnessMax)) {
+                int capPct = Math.round(BrightnessLockController.linearFloatToPerceptual(
+                        hw.brightnessMax, 0.01f, 1.0f) * 100f);
+                tvBrightnessHeroPill.setText("温控上限 " + capPct + "%");
+                tvBrightnessHeroPill.setTextColor(colorAmberText);
+                tvBrightnessHeroPill.setBackground(roundBg(colorAmberBg, 16, 0f, 0));
+            } else {
+                tvBrightnessHeroPill.setText("已锁 " + targetPct + "%");
+                tvBrightnessHeroPill.setTextColor(colorAccent);
+                tvBrightnessHeroPill.setBackground(roundBg(colorAccentSoft, 16, 0f, 0));
+            }
+        }
+        if (tvBrightnessHeroSummary != null) {
+            StringBuilder s = new StringBuilder();
+            s.append("系统值 ").append(live.rawInt).append(" / ").append(live.maxInt);
+            if (locked) {
+                s.append(" · 已拦截 ").append(intercepts).append(" 次");
+            } else if (live.extraDimActive) {
+                s.append(" · 极暗已开");
+            }
+            tvBrightnessHeroSummary.setText(s.toString());
+        }
+
+        // 2. Switches & slider
         swBrightnessLock.setOnCheckedChangeListener(null);
         swBrightnessLock.setChecked(locked, false);
         swBrightnessLock.setOnCheckedChangeListener((sw, isChecked) -> onBrightnessLockToggled(isChecked));
 
-        updatingBrightnessSeekbar = true;
-        sbBrightness.setProgress(Math.max(0, Math.min(95, pct - 5)));
-        updatingBrightnessSeekbar = false;
-        tvBrightnessPercent.setText(pct + "%");
-        updateBrightnessPresetChipStyles(pct);
+        if (swBrightnessHwReinforce != null) {
+            swBrightnessHwReinforce.setOnCheckedChangeListener(null);
+            swBrightnessHwReinforce.setChecked(Prefs.isBrightnessHwReinforceEnabled(this), false);
+            swBrightnessHwReinforce.setOnCheckedChangeListener((sw, isChecked) -> {
+                Prefs.setBrightnessHwReinforceEnabled(this, isChecked);
+                BrightnessGuardService.refreshGuardOptions(this);
+                refreshBrightnessLockUi();
+            });
+        }
+        if (swBrightnessOverlayGuard != null) {
+            boolean overlayOn = Prefs.isBrightnessOverlayGuardEnabled(this) && Settings.canDrawOverlays(this);
+            swBrightnessOverlayGuard.setOnCheckedChangeListener(null);
+            swBrightnessOverlayGuard.setChecked(overlayOn, false);
+            swBrightnessOverlayGuard.setOnCheckedChangeListener(
+                    (sw, isChecked) -> onBrightnessOverlayGuardToggled(isChecked));
+        }
+        if (swBrightnessDisableExtraDim != null) {
+            swBrightnessDisableExtraDim.setOnCheckedChangeListener(null);
+            swBrightnessDisableExtraDim.setChecked(Prefs.isBrightnessDisableExtraDim(this), false);
+            swBrightnessDisableExtraDim.setOnCheckedChangeListener((sw, isChecked) -> {
+                Prefs.setBrightnessDisableExtraDim(this, isChecked);
+                BrightnessGuardService.refreshGuardOptions(this);
+                refreshBrightnessLockUi();
+            });
+        }
 
-        int intercepts = BrightnessGuardService.getInterceptCount();
-        BrightnessLockController.ThermalCapInfo thermalCap = BrightnessGuardService.getThermalCapInfo();
+        if (!brightnessSeekbarDragging) {
+            updatingBrightnessSeekbar = true;
+            sbBrightness.setProgress(Math.max(0, Math.min(95, targetPct - 5)));
+            updatingBrightnessSeekbar = false;
+            tvBrightnessPercent.setText(targetPct + "%");
+            updateBrightnessPresetChipStyles(targetPct);
+        }
 
+        // 3. Status subtitles & honest hardware diagnostics
         if (tvBrightnessLockSub != null) {
             if (!locked) {
-                tvBrightnessLockSub.setText("防自动亮度、应用与系统后台偷偷降低亮度");
+                tvBrightnessLockSub.setText("关闭自动亮度，实时拦截系统与后台偷降");
                 tvBrightnessLockSub.setTextColor(colorTextSecondary);
-            } else if (thermalCap != null && thermalCap.active) {
-                int capPct = BrightnessLockController.floatToPercent(thermalCap.capFloat);
-                tvBrightnessLockSub.setText("已锁定 " + pct + "% · 系统温控限亮中（当前上限 " + capPct + "%）");
+            } else if (hw != null && hw.thermalCapping && Float.isFinite(hw.brightnessMax)) {
+                int capPct = Math.round(BrightnessLockController.linearFloatToPerceptual(
+                        hw.brightnessMax, 0.01f, 1.0f) * 100f);
+                tvBrightnessLockSub.setText("已锁定 " + targetPct + "% · 硬件温控限亮中（上限 " + capPct + "%）");
                 tvBrightnessLockSub.setTextColor(colorAmberText);
             } else if (intercepts > 0) {
-                tvBrightnessLockSub.setText("已锁定 " + pct + "% · 本次已拦截 " + intercepts + " 次偷降");
+                tvBrightnessLockSub.setText("已锁定 " + targetPct + "% · 本次已拦截 " + intercepts + " 次偷降");
                 tvBrightnessLockSub.setTextColor(colorAccent);
             } else {
-                tvBrightnessLockSub.setText("已锁定 " + pct + "% · 实时防偷降守护运行中");
+                tvBrightnessLockSub.setText("已锁定 " + targetPct + "% · 实时防偷降守护运行中");
                 tvBrightnessLockSub.setTextColor(colorAccent);
             }
         }
 
         if (tvBrightnessGuardNote != null) {
+            String channels = BrightnessLockController.describeActiveChannels(this);
             if (locked) {
-                String channels = BrightnessGuardService.getLastActiveChannels(this);
-                if (thermalCap != null && thermalCap.active) {
+                if (hw != null && hw.thermalCapping) {
                     tvBrightnessGuardNote.setText(
-                            "守护通道：" + channels + " · 硬件高温保护触发时遵循系统安全上限，软件与自动降亮仍持续拦截");
+                            "生效通道：" + channels + " · 硬件高温保护触发时遵循安全上限，软件偷降仍持续拦截");
                     tvBrightnessGuardNote.setTextColor(colorAmberText);
                 } else {
                     tvBrightnessGuardNote.setText(
-                            "守护通道：" + channels + " · 通知栏可一键解锁并恢复原亮度");
+                            "生效通道：" + channels + " · 下拉通知栏可随时一键解锁并恢复原亮度");
                     tvBrightnessGuardNote.setTextColor(colorTextSecondary);
                 }
             } else {
                 tvBrightnessGuardNote.setText(
-                        "开启时自动记录原亮度模式，关闭或一键恢复即还原 · 硬件高温保护触发时遵循系统安全上限");
+                        "开启时自动快照原亮度模式与数值，关闭即还原 · 硬件高温保护触发时遵循系统安全上限");
                 tvBrightnessGuardNote.setTextColor(colorTextSecondary);
             }
         }
+
+        if (tvBrightnessScaleHint != null) {
+            int ov = Prefs.getBrightnessScaleOverride(this);
+            tvBrightnessScaleHint.setText(ov >= 255 ? ("手动 " + ov) : ("自动 (" + live.maxInt + ")"));
+        }
+
+        if (tvBrightnessDiagLine != null) {
+            if (hw != null && hw.valid) {
+                StringBuilder d = new StringBuilder("底层硬件读数：");
+                if (Float.isFinite(hw.actualLinear)) {
+                    d.append(hw.sourceField.isEmpty() ? "mScreenBrightness" : hw.sourceField)
+                            .append("=")
+                            .append(String.format(Locale.US, "%.3f", hw.actualLinear));
+                }
+                if (Float.isFinite(hw.brightnessMax)) {
+                    d.append(" · 上限=").append(String.format(Locale.US, "%.3f", hw.brightnessMax));
+                    if (!hw.maxReason.isEmpty()) {
+                        d.append("(").append(hw.maxReason).append(")");
+                    }
+                }
+                if (hw.appliedLowPower) {
+                    d.append(" · 省电降亮生效中");
+                }
+                tvBrightnessDiagLine.setText(d.toString());
+            } else if (BrightnessLockController.hasPrivilegedShell(this)) {
+                tvBrightnessDiagLine.setText("底层诊断：开启「锁定屏幕亮度」并保持「底层硬件复核」即可实时读回硬件亮度与温控上限");
+            } else {
+                tvBrightnessDiagLine.setText("底层诊断：在「设置」授权 Shizuku 或 Root 后，可启用硬件级亮度复核与真实温控上限读取");
+            }
+        }
+    }
+
+    private void requestAddBrightnessQsTile() {
+        if (Build.VERSION.SDK_INT < 33) {
+            Toast.makeText(this, "请下拉控制中心点击编辑，手动拖入「亮度锁定」磁贴", Toast.LENGTH_LONG).show();
+            return;
+        }
+        Api33TileHelper.requestAddBrightnessTile(this);
     }
 
     // =========================================================================
@@ -2324,7 +2667,7 @@ public class MainActivity extends Activity {
 
         if (floatingNavCapsule != null) {
             FrameLayout.LayoutParams capLp = (FrameLayout.LayoutParams) floatingNavCapsule.getLayoutParams();
-            int targetCapW = (widthDp >= 560f) ? dp(316) : Math.min(safeWidthPx - dp(36), dp(284));
+            int targetCapW = (widthDp >= 560f) ? dp(360) : Math.min(safeWidthPx - dp(24), dp(324));
             int targetBottom = insetBottomPx + dp(14);
             if (capLp.width != targetCapW || capLp.bottomMargin != targetBottom) {
                 capLp.width = targetCapW;
@@ -2970,6 +3313,18 @@ public class MainActivity extends Activity {
         }
     }
 
+    private void openOverlayPermissionSettings() {
+        try {
+            Intent intent = new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    Uri.parse("package:" + getPackageName()));
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(intent);
+            Toast.makeText(this, "请开启「允许显示在其他应用的上层」，再返回重试", Toast.LENGTH_LONG).show();
+        } catch (Throwable t) {
+            Toast.makeText(this, "请手动前往系统设置授予悬浮窗权限", Toast.LENGTH_LONG).show();
+        }
+    }
+
     private void openGitHubRepo() {
         try {
             Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(GITHUB_REPO_URL));
@@ -3368,26 +3723,43 @@ public class MainActivity extends Activity {
 
     private static final class Api33TileHelper {
         static void requestAddTile(Activity activity) {
+            requestAddSpecificTile(
+                    activity,
+                    new ComponentName(activity, RefreshTileService.class),
+                    activity.getString(R.string.tile_label),
+                    R.drawable.ic_qs_hz);
+        }
+
+        static void requestAddBrightnessTile(Activity activity) {
+            requestAddSpecificTile(
+                    activity,
+                    new ComponentName(activity, BrightnessTileService.class),
+                    "亮度锁定",
+                    R.drawable.ic_nav_brightness);
+        }
+
+        private static void requestAddSpecificTile(
+                Activity activity, ComponentName cn, String label, int iconRes) {
             try {
                 android.app.StatusBarManager sbm = activity.getSystemService(android.app.StatusBarManager.class);
                 if (sbm == null) {
-                    Toast.makeText(activity, "请从下拉控制中心右上角手动添加「丝滑喵」磁贴", Toast.LENGTH_LONG).show();
+                    Toast.makeText(activity, "请从下拉控制中心右上角手动添加「" + label + "」磁贴", Toast.LENGTH_LONG).show();
                     return;
                 }
                 sbm.requestAddTileService(
-                        new ComponentName(activity, RefreshTileService.class),
-                        activity.getString(R.string.tile_label),
-                        Icon.createWithResource(activity, R.drawable.ic_qs_hz),
+                        cn,
+                        label,
+                        Icon.createWithResource(activity, iconRes),
                         activity.getMainExecutor(),
                         resultCode -> {
                             if (resultCode == android.app.StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ADDED) {
-                                Toast.makeText(activity, "已添加到控制中心", Toast.LENGTH_SHORT).show();
+                                Toast.makeText(activity, "已添加「" + label + "」到控制中心", Toast.LENGTH_SHORT).show();
                             } else if (resultCode == android.app.StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ALREADY_ADDED) {
-                                Toast.makeText(activity, "控制中心已添加该磁贴", Toast.LENGTH_SHORT).show();
+                                Toast.makeText(activity, "控制中心已添加「" + label + "」磁贴", Toast.LENGTH_SHORT).show();
                             }
                         });
             } catch (Throwable t) {
-                Toast.makeText(activity, "请从下拉控制中心右上角手动添加「丝滑喵」磁贴", Toast.LENGTH_LONG).show();
+                Toast.makeText(activity, "请从下拉控制中心右上角手动添加「" + label + "」磁贴", Toast.LENGTH_LONG).show();
             }
         }
     }

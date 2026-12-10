@@ -42,6 +42,11 @@ public final class Prefs {
     private static final String KEY_HUD_SHOW_TEMP = "hud_show_temp";
     private static final String KEY_BRIGHTNESS_LOCK_ENABLED = "brightness_lock_enabled";
     private static final String KEY_BRIGHTNESS_TARGET_FLOAT = "brightness_target_float";
+    private static final String KEY_BRIGHTNESS_TARGET_RAW_INT = "brightness_target_raw_int";
+    private static final String KEY_BRIGHTNESS_SCALE_OVERRIDE = "brightness_scale_override";
+    private static final String KEY_BRIGHTNESS_OVERLAY_GUARD = "brightness_overlay_guard";
+    private static final String KEY_BRIGHTNESS_DISABLE_EXTRA_DIM = "brightness_disable_extra_dim";
+    private static final String KEY_BRIGHTNESS_HW_REINFORCE = "brightness_hw_reinforce";
     private static final String KEY_BRIGHTNESS_SNAP_SAVED = "brightness_snap_saved";
     private static final String KEY_BRIGHTNESS_ORIG_MODE = "brightness_orig_mode";
     private static final String KEY_BRIGHTNESS_ORIG_INT = "brightness_orig_int";
@@ -225,6 +230,61 @@ public final class Prefs {
                 ? Math.max(0.05f, Math.min(1.0f, targetFloat))
                 : 0.70f;
         sp(ctx).edit().putFloat(KEY_BRIGHTNESS_TARGET_FLOAT, clamped).apply();
+    }
+
+    /** Optional exact raw integer captured via "Sync Current" (-1 = derive from perceptual slider %). */
+    public static int getBrightnessTargetRawInt(Context ctx) {
+        if (ctx == null) return -1;
+        return sp(ctx).getInt(KEY_BRIGHTNESS_TARGET_RAW_INT, -1);
+    }
+
+    public static void setBrightnessTargetRawInt(Context ctx, int rawInt) {
+        if (ctx == null) return;
+        sp(ctx).edit().putInt(KEY_BRIGHTNESS_TARGET_RAW_INT, rawInt).apply();
+    }
+
+    /** 0 = auto-detect panel max (255/4095/8191/16383), >0 = user-selected manual ceiling override. */
+    public static int getBrightnessScaleOverride(Context ctx) {
+        if (ctx == null) return 0;
+        return sp(ctx).getInt(KEY_BRIGHTNESS_SCALE_OVERRIDE, 0);
+    }
+
+    public static void setBrightnessScaleOverride(Context ctx, int maxInt) {
+        if (ctx == null) return;
+        sp(ctx).edit().putInt(KEY_BRIGHTNESS_SCALE_OVERRIDE, Math.max(0, maxInt)).apply();
+    }
+
+    /** Optional 1x1 transparent overlay window anchor to counter per-app window dimming (default OFF). */
+    public static boolean isBrightnessOverlayGuardEnabled(Context ctx) {
+        if (ctx == null) return false;
+        return sp(ctx).getBoolean(KEY_BRIGHTNESS_OVERLAY_GUARD, false);
+    }
+
+    public static void setBrightnessOverlayGuardEnabled(Context ctx, boolean enabled) {
+        if (ctx == null) return;
+        sp(ctx).edit().putBoolean(KEY_BRIGHTNESS_OVERLAY_GUARD, enabled).apply();
+    }
+
+    /** Disable Extra Dim (reduce_bright_colors_activated) while brightness lock is active. */
+    public static boolean isBrightnessDisableExtraDim(Context ctx) {
+        if (ctx == null) return true;
+        return sp(ctx).getBoolean(KEY_BRIGHTNESS_DISABLE_EXTRA_DIM, true);
+    }
+
+    public static void setBrightnessDisableExtraDim(Context ctx, boolean disable) {
+        if (ctx == null) return;
+        sp(ctx).edit().putBoolean(KEY_BRIGHTNESS_DISABLE_EXTRA_DIM, disable).apply();
+    }
+
+    /** Use Shizuku/Root dumpsys display verification + cmd display set-brightness reinforcement. */
+    public static boolean isBrightnessHwReinforceEnabled(Context ctx) {
+        if (ctx == null) return true;
+        return sp(ctx).getBoolean(KEY_BRIGHTNESS_HW_REINFORCE, true);
+    }
+
+    public static void setBrightnessHwReinforceEnabled(Context ctx, boolean enabled) {
+        if (ctx == null) return;
+        sp(ctx).edit().putBoolean(KEY_BRIGHTNESS_HW_REINFORCE, enabled).apply();
     }
 
     public static boolean hasBrightnessSnapshot(Context ctx) {

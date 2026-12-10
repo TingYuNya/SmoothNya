@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Center sun disc (stroke ring for crisp HyperOS-style line icon matching ic_nav_monitor / ic_nav_settings) -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M12,7.5A4.5,4.5 0,1 1,12 16.5A4.5,4.5 0,1 1,12 7.5Z"
+        android:strokeWidth="1.9"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <!-- 8 crisp sun rays -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M12,2.2L12,4.4 M12,19.6L12,21.8 M2.2,12L4.4,12 M19.6,12L21.8,12 M5.07,5.07L6.63,6.63 M17.37,17.37L18.93,18.93 M18.93,5.07L17.37,6.63 M6.63,17.37L5.07,18.93"
+        android:strokeWidth="1.9"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+</vector>

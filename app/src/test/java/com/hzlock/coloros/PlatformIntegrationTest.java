@@ -476,38 +476,55 @@ public class PlatformIntegrationTest {
         assertEquals(80, BrightnessLockController.floatToPercent(0.80f));
         assertEquals(0.80f, BrightnessLockController.percentToFloat(80), 0.001f);
 
-        // 2. Cross-OEM panel scale inference: ColorOS 4095 / 8191 / 16383 & standard AOSP 255
-        assertEquals(255, BrightnessLockController.inferMaxBrightnessInt(255, 128, 0.50f));
-        assertEquals(4095, BrightnessLockController.inferMaxBrightnessInt(255, 2048, 0.50f));
-        assertEquals(8191, BrightnessLockController.inferMaxBrightnessInt(255, 4096, 0.50f));
-        assertEquals(16383, BrightnessLockController.inferMaxBrightnessInt(255, 8192, 0.50f));
-        assertEquals(4095, BrightnessLockController.inferMaxBrightnessInt(255, 3100, Float.NaN));
+        // 2. AOSP HLG perceptual gamma <-> linear float round-trip (50% slider ~ 0.083 linear, NOT 0.50!)
+        float lin50 = BrightnessLockController.perceptualToLinearFloat(0.50f, 0.0f, 1.0f);
+        assertEquals(1.0f / 12.0f, lin50, 0.003f);
+        assertEquals(0.50f, BrightnessLockController.linearFloatToPerceptual(lin50, 0.0f, 1.0f), 0.005f);
+        float lin80 = BrightnessLockController.perceptualToLinearFloat(0.80f, 0.0f, 1.0f);
+        assertTrue("80% perceptual should map to ~0.34 linear, got " + lin80, lin80 > 0.30f && lin80 < 0.40f);
+        assertEquals(0.80f, BrightnessLockController.linearFloatToPerceptual(lin80, 0.0f, 1.0f), 0.005f);
 
-        // 3. Accurate scaled int conversion on 8191-level ColorOS panel (never writes 200/8191!)
-        int scaled80 = BrightnessLockController.floatToScaledInt(0.80f, 1, 8191);
-        assertTrue("80% on 8191 panel should be ~6553, got " + scaled80, scaled80 >= 6540 && scaled80 <= 6565);
-        assertEquals(0.80f, BrightnessLockController.scaledIntToFloat(scaled80, 1, 8191), 0.01f);
+        // 3. Cross-OEM panel scale inference & explicit user override
+        assertEquals(255, BrightnessLockController.inferMaxBrightnessInt(0, 255, 128));
+        assertEquals(4095, BrightnessLockController.inferMaxBrightnessInt(0, 4095, 2048));
+        assertEquals(4095, BrightnessLockController.inferMaxBrightnessInt(0, 255, 3100));
+        assertEquals(8191, BrightnessLockController.inferMaxBrightnessInt(0, 255, 6200));
+        assertEquals(16383, BrightnessLockController.inferMaxBrightnessInt(0, 255, 12000));
+        assertEquals(8191, BrightnessLockController.inferMaxBrightnessInt(8191, 255, 100));
 
-        // 4. Stealth-dim drift detection with 1.5% rounding tolerance
-        assertFalse(BrightnessLockController.isSignificantDrift(0.794f, 0.80f));
-        assertTrue(BrightnessLockController.isSignificantDrift(0.72f, 0.80f));
-        assertTrue(BrightnessLockController.isDimmedBelowTarget(0.65f, 0.80f));
-        assertFalse(BrightnessLockController.isDimmedBelowTarget(0.88f, 0.80f));
+        // 4. Accurate raw integer mapping & drift detection (tolerance ~1.2%)
+        int raw80 = BrightnessLockController.perceptualToRawInt(0.80f, 1, 8191);
+        assertTrue("80% on 8191 panel should be ~6553, got " + raw80, raw80 >= 6540 && raw80 <= 6565);
+        assertEquals(0.80f, BrightnessLockController.rawIntToPerceptual(raw80, 1, 8191), 0.01f);
+        assertFalse(BrightnessLockController.isRawIntDrifted(raw80 - 20, raw80, 8191));
+        assertTrue(BrightnessLockController.isRawIntDrifted(raw80 - 400, raw80, 8191));
+        assertTrue(BrightnessLockController.isRawIntDimmedBelow(raw80 - 400, raw80, 8191));
+        assertFalse(BrightnessLockController.isRawIntDimmedBelow(raw80 + 400, raw80, 8191));
 
-        // 5. Honest read-only thermal brightness cap parsing
-        String throttledDump = "  mBrightnessReason=manual [thermal]\n"
-                + "  mBrightnessThrottler: mThrottlingStatus=2 brightnessCap=0.62\n";
-        BrightnessLockController.ThermalCapInfo cap =
-                BrightnessLockController.parseThermalCapFromDumpsys(throttledDump, 0.85f);
-        assertTrue(cap.active);
-        assertEquals(0.62f, cap.capFloat, 0.01f);
+        // 5. Real dumpsys display hardware output & HBM-boundary vs thermal-cap separation
+        String throttledDump = "  mScreenBrightness=0.45\n"
+                + "  mCachedBrightnessInfo.brightnessMax=0.62\n"
+                + "  mCachedBrightnessInfo.brightnessMaxReason=thermal\n"
+                + "  mAppliedLowPower=false\n";
+        BrightnessLockController.DisplayHardwareSnapshot hwThrottled =
+                BrightnessLockController.parseDisplayHardwareSnapshot(throttledDump, 0.80f);
+        assertTrue(hwThrottled.valid);
+        assertEquals("mScreenBrightness", hwThrottled.sourceField);
+        assertEquals(0.45f, hwThrottled.actualLinear, 0.005f);
+        assertTrue(hwThrottled.thermalCapping);
+        assertEquals(0.62f, hwThrottled.brightnessMax, 0.005f);
 
-        // When target is below the thermal cap or cap is 1.0, must report inactive
-        BrightnessLockController.ThermalCapInfo belowCap =
-                BrightnessLockController.parseThermalCapFromDumpsys(throttledDump, 0.50f);
-        assertFalse(belowCap.active);
-
-        String uncappedDump = "  mBrightnessReason=manual\n  brightnessCap=1.0\n";
-        assertFalse(BrightnessLockController.parseThermalCapFromDumpsys(uncappedDump, 0.90f).active);
+        // Normal SDR ceiling at hbmTransitionPoint with brightnessMaxReason=0 MUST NOT false-flag thermal!
+        String hbmBoundaryDump = "  mCurrentScreenBrightness=0.35\n"
+                + "  mCachedBrightnessInfo.hbmTransitionPoint=0.65\n"
+                + "  mCachedBrightnessInfo.brightnessMax=0.65\n"
+                + "  mCachedBrightnessInfo.brightnessMaxReason=0\n"
+                + "  mAppliedLowPower=true\n";
+        BrightnessLockController.DisplayHardwareSnapshot hwHbm =
+                BrightnessLockController.parseDisplayHardwareSnapshot(hbmBoundaryDump, 0.80f);
+        assertTrue(hwHbm.valid);
+        assertEquals(0.35f, hwHbm.actualLinear, 0.005f);
+        assertFalse(hwHbm.thermalCapping);
+        assertTrue(hwHbm.appliedLowPower);
     }
 }
