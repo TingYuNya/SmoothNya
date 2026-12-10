@@ -30,6 +30,7 @@ import com.hzlock.coloros.core.superres.SuperResolutionEngine;
 import com.hzlock.coloros.core.vendor.DeviceIdentity;
 import com.hzlock.coloros.core.vendor.VendorId;
 import com.hzlock.coloros.core.vendor.VendorRegistry;
+import com.hzlock.coloros.ui.BrightnessLockController;
 import com.hzlock.coloros.ui.DeviceCompatActivity;
 import com.hzlock.coloros.ui.FpsChartView;
 import com.hzlock.coloros.ui.FpsOverlayService;
@@ -464,5 +465,49 @@ public class PlatformIntegrationTest {
 
         assertTrue(FpsSessionStore.deleteSessionFromDir(dir, saved.id));
         assertTrue(FpsSessionStore.loadAllSessionsFromDir(dir).isEmpty());
+    }
+
+    @Test
+    public void brightnessLockControllerCalibratesOemScaleDetectsDriftAndThermalCap() {
+        // 1. Safe floor clamp (never allows locking screen to 0% blackout)
+        assertEquals(0.05f, BrightnessLockController.clampTargetFloat(0.0f), 0.001f);
+        assertEquals(0.05f, BrightnessLockController.clampTargetFloat(-0.5f), 0.001f);
+        assertEquals(1.00f, BrightnessLockController.clampTargetFloat(1.8f), 0.001f);
+        assertEquals(80, BrightnessLockController.floatToPercent(0.80f));
+        assertEquals(0.80f, BrightnessLockController.percentToFloat(80), 0.001f);
+
+        // 2. Cross-OEM panel scale inference: ColorOS 4095 / 8191 / 16383 & standard AOSP 255
+        assertEquals(255, BrightnessLockController.inferMaxBrightnessInt(255, 128, 0.50f));
+        assertEquals(4095, BrightnessLockController.inferMaxBrightnessInt(255, 2048, 0.50f));
+        assertEquals(8191, BrightnessLockController.inferMaxBrightnessInt(255, 4096, 0.50f));
+        assertEquals(16383, BrightnessLockController.inferMaxBrightnessInt(255, 8192, 0.50f));
+        assertEquals(4095, BrightnessLockController.inferMaxBrightnessInt(255, 3100, Float.NaN));
+
+        // 3. Accurate scaled int conversion on 8191-level ColorOS panel (never writes 200/8191!)
+        int scaled80 = BrightnessLockController.floatToScaledInt(0.80f, 1, 8191);
+        assertTrue("80% on 8191 panel should be ~6553, got " + scaled80, scaled80 >= 6540 && scaled80 <= 6565);
+        assertEquals(0.80f, BrightnessLockController.scaledIntToFloat(scaled80, 1, 8191), 0.01f);
+
+        // 4. Stealth-dim drift detection with 1.5% rounding tolerance
+        assertFalse(BrightnessLockController.isSignificantDrift(0.794f, 0.80f));
+        assertTrue(BrightnessLockController.isSignificantDrift(0.72f, 0.80f));
+        assertTrue(BrightnessLockController.isDimmedBelowTarget(0.65f, 0.80f));
+        assertFalse(BrightnessLockController.isDimmedBelowTarget(0.88f, 0.80f));
+
+        // 5. Honest read-only thermal brightness cap parsing
+        String throttledDump = "  mBrightnessReason=manual [thermal]\n"
+                + "  mBrightnessThrottler: mThrottlingStatus=2 brightnessCap=0.62\n";
+        BrightnessLockController.ThermalCapInfo cap =
+                BrightnessLockController.parseThermalCapFromDumpsys(throttledDump, 0.85f);
+        assertTrue(cap.active);
+        assertEquals(0.62f, cap.capFloat, 0.01f);
+
+        // When target is below the thermal cap or cap is 1.0, must report inactive
+        BrightnessLockController.ThermalCapInfo belowCap =
+                BrightnessLockController.parseThermalCapFromDumpsys(throttledDump, 0.50f);
+        assertFalse(belowCap.active);
+
+        String uncappedDump = "  mBrightnessReason=manual\n  brightnessCap=1.0\n";
+        assertFalse(BrightnessLockController.parseThermalCapFromDumpsys(uncappedDump, 0.90f).active);
     }
 }

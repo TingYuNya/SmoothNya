@@ -40,6 +40,13 @@ public final class Prefs {
     private static final String KEY_ROOT_AUTH_ENABLED = "root_auth_enabled";
     private static final String KEY_HUD_SHOW_CURVE = "hud_show_curve";
     private static final String KEY_HUD_SHOW_TEMP = "hud_show_temp";
+    private static final String KEY_BRIGHTNESS_LOCK_ENABLED = "brightness_lock_enabled";
+    private static final String KEY_BRIGHTNESS_TARGET_FLOAT = "brightness_target_float";
+    private static final String KEY_BRIGHTNESS_SNAP_SAVED = "brightness_snap_saved";
+    private static final String KEY_BRIGHTNESS_ORIG_MODE = "brightness_orig_mode";
+    private static final String KEY_BRIGHTNESS_ORIG_INT = "brightness_orig_int";
+    private static final String KEY_BRIGHTNESS_ORIG_FLOAT = "brightness_orig_float";
+    private static final String KEY_BRIGHTNESS_ORIG_EXTRA_DIM = "brightness_orig_extra_dim";
 
     private Prefs() {}
 
@@ -191,6 +198,81 @@ public final class Prefs {
     public static void setHudShowTemp(Context ctx, boolean show) {
         if (ctx == null) return;
         sp(ctx).edit().putBoolean(KEY_HUD_SHOW_TEMP, show).apply();
+    }
+
+    // ---- Brightness Lock & Original Snapshot ----
+
+    public static boolean isBrightnessLockEnabled(Context ctx) {
+        if (ctx == null) return false;
+        return sp(ctx).getBoolean(KEY_BRIGHTNESS_LOCK_ENABLED, false);
+    }
+
+    public static void setBrightnessLockEnabled(Context ctx, boolean enabled) {
+        if (ctx == null) return;
+        sp(ctx).edit().putBoolean(KEY_BRIGHTNESS_LOCK_ENABLED, enabled).apply();
+    }
+
+    public static float getBrightnessTargetFloat(Context ctx) {
+        if (ctx == null) return 0.70f;
+        float v = sp(ctx).getFloat(KEY_BRIGHTNESS_TARGET_FLOAT, 0.70f);
+        if (!Float.isFinite(v)) return 0.70f;
+        return Math.max(0.05f, Math.min(1.0f, v));
+    }
+
+    public static void setBrightnessTargetFloat(Context ctx, float targetFloat) {
+        if (ctx == null) return;
+        float clamped = Float.isFinite(targetFloat)
+                ? Math.max(0.05f, Math.min(1.0f, targetFloat))
+                : 0.70f;
+        sp(ctx).edit().putFloat(KEY_BRIGHTNESS_TARGET_FLOAT, clamped).apply();
+    }
+
+    public static boolean hasBrightnessSnapshot(Context ctx) {
+        if (ctx == null) return false;
+        return sp(ctx).getBoolean(KEY_BRIGHTNESS_SNAP_SAVED, false);
+    }
+
+    public static void saveBrightnessSnapshot(
+            Context ctx, int origMode, int origInt, float origFloat, int origExtraDim) {
+        if (ctx == null) return;
+        sp(ctx).edit()
+                .putBoolean(KEY_BRIGHTNESS_SNAP_SAVED, true)
+                .putInt(KEY_BRIGHTNESS_ORIG_MODE, origMode)
+                .putInt(KEY_BRIGHTNESS_ORIG_INT, origInt)
+                .putFloat(KEY_BRIGHTNESS_ORIG_FLOAT, origFloat)
+                .putInt(KEY_BRIGHTNESS_ORIG_EXTRA_DIM, origExtraDim)
+                .apply();
+    }
+
+    public static int getBrightnessOrigMode(Context ctx) {
+        if (ctx == null) return -1;
+        return sp(ctx).getInt(KEY_BRIGHTNESS_ORIG_MODE, -1);
+    }
+
+    public static int getBrightnessOrigInt(Context ctx) {
+        if (ctx == null) return -1;
+        return sp(ctx).getInt(KEY_BRIGHTNESS_ORIG_INT, -1);
+    }
+
+    public static float getBrightnessOrigFloat(Context ctx) {
+        if (ctx == null) return Float.NaN;
+        return sp(ctx).getFloat(KEY_BRIGHTNESS_ORIG_FLOAT, Float.NaN);
+    }
+
+    public static int getBrightnessOrigExtraDim(Context ctx) {
+        if (ctx == null) return -1;
+        return sp(ctx).getInt(KEY_BRIGHTNESS_ORIG_EXTRA_DIM, -1);
+    }
+
+    public static void clearBrightnessSnapshot(Context ctx) {
+        if (ctx == null) return;
+        sp(ctx).edit()
+                .putBoolean(KEY_BRIGHTNESS_SNAP_SAVED, false)
+                .remove(KEY_BRIGHTNESS_ORIG_MODE)
+                .remove(KEY_BRIGHTNESS_ORIG_INT)
+                .remove(KEY_BRIGHTNESS_ORIG_FLOAT)
+                .remove(KEY_BRIGHTNESS_ORIG_EXTRA_DIM)
+                .apply();
     }
 
     public static void clearAllDirtyFlags(Context ctx) {

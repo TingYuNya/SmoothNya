@@ -57,8 +57,9 @@
 - **可选 Shizuku / Root 常态化授权与 ADFR 3.0 防硬件 1 Hz**：默认零权限开箱即用；折腾用户可在设置页开启 Shizuku 或 Root（默认关闭）常态化授权并一次性写入 `WRITE_SECURE_SETTINGS`；仅对具备 `oplus_vrr_service` 的 LTPO OLED 启用 ADFR 防降帧并在切回自动/省电时自动还原。
 - **分应用刷新率规则、快捷磁贴、零通知省电联动与极致瘦身（约 `900 KB`）**：无障碍服务声明 `canRetrieveWindowContent="false"` 且零轮询；通过 `JobScheduler` 的 `TriggerContentUri` 监听省电模式，零常驻通知；发布 APK 剥离未使用 `.so` 与多余依赖，体积约 `900 KB`（0 个 `.so` 文件）。
 
-### 已完成代码与自动化测试 · 待真机验证（v2.0.0 全平台扩展）
+### 已完成代码与自动化测试 · 待真机验证（v2.0.0–v2.1.0 扩展）
 
+- **跨厂商防偷降亮度锁定（`BrightnessLockController` + `BrightnessGuardService`）**：在「刷新率」页提供 `5%–100%` 滑块、`30/50/80/100%` 快捷档与「同步当前」；自动校准 ColorOS / HyperOS / OriginOS 等 `255 / 4095 / 8191 / 16383` 面板满程并同步写入 `screen_brightness_float`；通过 `ContentObserver` + 可选 `1x1` 透明防应用降亮悬浮窗 + 亮屏/折叠切换复核 + 可选 Shizuku/Root `cmd display set-brightness` 加固实时拦截自动亮度与后台偷降；锁定前自动快照原设置，通知栏或「一键恢复默认设置」可随时还原；若触发系统硬件温控限亮（`brightnessCap`）将如实提示而绝不绕过硬件温控保护。
 - **8 级权限后端与零静默提权（`:core`）**：统一协调 `NORMAL_SDK`、`WRITE_SETTINGS`、`SECURE_SETTINGS`、`WIRELESS_ADB`（API 30+ 本地 TLSv1.3/SPAKE2 纯 Java 客户端）、`SHIZUKU`、`DHIZUKU`（严格遵循 AOSP 11 键全局白名单）、`ROOT`（默认关闭，仅显式开启后探测）与 `READ_ONLY`；支持一次性 `pm grant WRITE_SECURE_SETTINGS` 后优先使用低开销非常驻通道。
 - **7 阶段回退引擎、原子快照与 Ed25519 兼容库（`:core`）**：所有状态变更严格执行 `Probe -> Plan (13 维评分) -> Snapshot (fsync 原子落盘 + ABSENT 建模) -> Apply -> Verify (拒绝仅凭 exit:0 或未核验 norm70_null:ok) -> Monitor -> Restore (LIFO 逆序 + 防覆盖用户外部修改)`，内置熔断器、TTL 失败缓存与防循环机制；内置兼容库支持 fail-closed Ed25519 验签与纯数据 Schema 审计。
 - **29 个厂商适配器与跨厂商刷新率引擎（`:core`）**：覆盖 Oplus 4 分支、Samsung One UI（严格 `0/1/2` 枚举 + `SemFloatingFeature` + `IRefreshRateToken` 租约）、Xiaomi/Redmi/POCO（MIUI / HyperOS 1/2/3 双键快照路由）、vivo/iQOO（`vivo_screen_refresh_rate_mode` + 能力门控 `rms` Binder）及 17 个零虚构私有键的标准 AOSP 适配器；主动拦截 HarmonyOS NEXT 并规避 Lenovo ZUI 误写问题。

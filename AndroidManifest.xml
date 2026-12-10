@@ -77,6 +77,15 @@
         </service>
 
         <service
+            android:name=".ui.BrightnessGuardService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="User-requested screen brightness lock guardian that prevents automatic or background software dimming until explicitly unlocked" />
+        </service>
+
+        <service
             android:name=".ui.MediaProjectionCaptureService"
             android:exported="false"
             android:foregroundServiceType="mediaProjection" />

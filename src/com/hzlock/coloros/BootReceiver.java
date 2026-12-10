@@ -8,6 +8,9 @@ import android.os.Looper;
 import android.util.Log;
 import android.view.Display;
 
+import com.hzlock.coloros.ui.BrightnessGuardService;
+import com.hzlock.coloros.ui.BrightnessLockController;
+
 import java.util.concurrent.atomic.AtomicBoolean;
 
 public class BootReceiver extends BroadcastReceiver {
@@ -20,6 +23,12 @@ public class BootReceiver extends BroadcastReceiver {
         if (Intent.ACTION_BOOT_COMPLETED.equals(action)
                 || Intent.ACTION_MY_PACKAGE_REPLACED.equals(action)) {
             PowerSaveWatcherJobService.syncSchedule(context, true);
+            if (Prefs.isAutoRestoreOnBoot(context)
+                    && Prefs.isBrightnessLockEnabled(context)
+                    && (BrightnessLockController.canWriteSystemSettings(context)
+                    || BrightnessLockController.hasPrivilegedShell(context))) {
+                BrightnessGuardService.startOrUpdate(context, Prefs.getBrightnessTargetFloat(context));
+            }
             if (Prefs.isAutoRestoreOnBoot(context)
                     && Prefs.getTargetRateId(context) != Prefs.RATE_AUTO) {
                 RefreshController.ApplyResult r = RefreshController.applyCurrent(context);

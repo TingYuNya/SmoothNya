@@ -6,6 +6,24 @@
 
 ---
 
+## [2.1.0] - 2026-12-10
+
+新增**跨厂商防偷降亮度锁定**（`versionCode = 11`、`versionName = "2.1.0"`），保持约 `900 KB` 极简纯 Java 安装包与固定签名身份。
+
+### Added
+
+- **防偷降屏幕亮度锁定（`BrightnessLockController` + `BrightnessGuardService`）**（已完成代码与单元测试，待真机验证）：
+  - 在「刷新率」页新增「亮度锁定」卡片，支持 `5%–100%` 安全滑块（强制 `5%` 安全下限防误锁黑屏）、`30% / 50% / 80% / 100%` 快捷档位与「同步当前」一键采集当前屏幕亮度。
+  - **跨厂商亮度满程自动校准**：综合框架配置、`PowerManager` 与当前 `screen_brightness / screen_brightness_float` 比值自动识别 `255 / 1023 / 2047 / 4095 / 8191 / 16383` 面板步长，彻底解决 ColorOS / HyperOS / OriginOS 写入 8-bit 亮度导致屏幕变黑的问题。
+  - **四重防偷降实时守护**：
+    1. 实时 `ContentObserver` 监听 `screen_brightness`、`screen_brightness_mode`、`screen_brightness_float` 与极暗开关 `reduce_bright_colors_activated`，带自写回声抑制，外部系统或应用偷降亮度时在毫秒级自动拉回并真实统计拦截次数。
+    2. 已授予悬浮窗权限时，自动挂载 `1x1` 不可触摸透明窗口（`lp.screenBrightness`）以在兼容系统上压制视频播放器/游戏等前台应用的窗口级降亮。
+    3. 亮屏、解锁与折叠屏内外屏切换时自动复核并拉回；息屏自动暂停 3 秒安全心跳以保持零待机耗电；后台由静默 `specialUse` 前台服务保活，通知栏提供一键「解锁并恢复」。
+    4. 已授权 Shizuku 或手动开启 Root 时，额外调用 `cmd display set-brightness` 加固，并只读检测 `dumpsys display` 硬件温控限亮上限（`brightnessCap`），如实提示系统硬件温控限亮而不破坏系统温控保护。
+  - **安全快照与干净还原**：锁定前自动快照原亮度模式、原亮度值与极暗开关；关闭锁亮度、点击通知栏「解锁并恢复」或使用「设置 -> 一键恢复默认设置」时忠实恢复原设置；支持随「开机自动恢复锁定」重启恢复。
+
+---
+
 ## [2.0.0] - 2026-12-10
 
 将 SmoothNya 从单一 Oplus 刷新率锁定工具扩展为覆盖 Android 9–17（`minSdk = 28`）的多模块显示增强平台，完整保留全部 `v1.4.4` 既有功能、资源、界面流程与持久化签名身份（`versionCode = 10`、`versionName = "2.0.0"`）。
