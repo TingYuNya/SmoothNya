@@ -31,12 +31,9 @@ import com.hzlock.coloros.core.vendor.DeviceIdentity;
 import com.hzlock.coloros.core.vendor.VendorId;
 import com.hzlock.coloros.core.vendor.VendorRegistry;
 import com.hzlock.coloros.ui.DeviceCompatActivity;
-import com.hzlock.coloros.ui.DiagnosticsCenterActivity;
-import com.hzlock.coloros.ui.DisplayStudioActivity;
 import com.hzlock.coloros.ui.FpsOverlayService;
 import com.hzlock.coloros.ui.HyperUiKit;
 import com.hzlock.coloros.ui.MediaProjectionCaptureService;
-import com.hzlock.coloros.ui.PermissionBackendsActivity;
 import com.hzlock.coloros.ui.PlatformRuntime;
 
 import org.junit.Rule;
@@ -345,14 +342,11 @@ public class PlatformIntegrationTest {
             assertNotNull("Legacy class missing: " + cls.getName(), cls);
         }
 
-        // Verify v2.0.0 platform UI & service classes are loadable
+        // Verify streamlined v2.0.0 platform UI & service classes are loadable
         Class<?>[] platformClasses = new Class<?>[]{
                 PlatformRuntime.class,
                 HyperUiKit.class,
-                DisplayStudioActivity.class,
-                PermissionBackendsActivity.class,
                 DeviceCompatActivity.class,
-                DiagnosticsCenterActivity.class,
                 FpsOverlayService.class,
                 MediaProjectionCaptureService.class
         };
@@ -363,5 +357,37 @@ public class PlatformIntegrationTest {
         // Preserve v1.4.4 rate IDs and lock path labels
         assertEquals(Prefs.RATE_120, Prefs.getRateIdForHz(120f));
         assertEquals("140 级持久强锁", RefreshController.describeLockPath(RefreshController.PATH_PS140_NULL));
+    }
+
+    @Test
+    public void surfaceFlingerFpsParserHandlesAndroid17LayersAndLatency() {
+        String sfList = "RequestedLayerState{ActivityRecord{938 u0 com.hzlock.coloros/.MainActivity t1}#10 parentId=9}\n"
+                + "RequestedLayerState{VRI-com.hzlock.coloros/com.hzlock.coloros.MainActivity#42487 parentId=42486}\n"
+                + "RequestedLayerState{SurfaceView[com.miHoYo.Yuanshen/com.miHoYo.GetMobileInfo.MainActivity](BLAST)#888 parentId=887}\n";
+        assertEquals("VRI-com.hzlock.coloros/com.hzlock.coloros.MainActivity#42487",
+                FpsOverlayService.pickBestLayerForPackage(sfList, "com.hzlock.coloros"));
+        assertEquals("SurfaceView[com.miHoYo.Yuanshen/com.miHoYo.GetMobileInfo.MainActivity](BLAST)#888",
+                FpsOverlayService.pickBestLayerForPackage(sfList, "com.miHoYo.Yuanshen"));
+        assertEquals("com.hzlock.coloros",
+                FpsOverlayService.extractPackageName("topResumedActivity=ActivityRecord{938 u0 com.hzlock.coloros/.MainActivity t6077}"));
+
+        // Simulate steady 60 FPS frames over 1 second on a 120Hz panel (8333333ns refresh period)
+        long baseNs = 100_000_000_000L;
+        StringBuilder sb = new StringBuilder("8333333\n");
+        for (int i = 0; i < 60; i++) {
+            long ts = baseNs + (i * 16_666_667L);
+            sb.append(ts - 8_000_000L).append('\t').append(ts).append('\t').append(ts - 2_000_000L).append('\n');
+        }
+        long nowNs = baseNs + (59 * 16_666_667L) + 10_000_000L;
+        FpsOverlayService.LatencySample s60 = FpsOverlayService.parseSurfaceFlingerLatency(sb.toString(), nowNs, 120f);
+        assertTrue(s60.validHeader);
+        assertEquals(120f, s60.panelHz, 0.5f);
+        assertEquals(60f, s60.fps, 1.5f);
+
+        // Static screen (>1.25s since last frame) -> honestly reports 0 FPS (静止)
+        FpsOverlayService.LatencySample sIdle = FpsOverlayService.parseSurfaceFlingerLatency(
+                sb.toString(), nowNs + 2_000_000_000L, 120f);
+        assertTrue(sIdle.validHeader);
+        assertEquals(0f, sIdle.fps, 0.01f);
     }
 }

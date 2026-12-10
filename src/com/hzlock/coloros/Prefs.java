@@ -37,6 +37,7 @@ public final class Prefs {
     private static final String KEY_DIRTY_FOD130 = "dirty_fod130";
     private static final String KEY_DIRTY_SHIZUKU_SIM = "dirty_shizuku_sim";
     private static final String KEY_DIRTY_SYS_SETTINGS = "dirty_sys_settings";
+    private static final String KEY_ROOT_AUTH_ENABLED = "root_auth_enabled";
 
     private Prefs() {}
 
@@ -155,6 +156,19 @@ public final class Prefs {
 
     public static void setDirtySysSettings(Context ctx, boolean dirty) {
         sp(ctx).edit().putBoolean(KEY_DIRTY_SYS_SETTINGS, dirty).apply();
+    }
+
+    /**
+     * Explicit opt-in for persistent Root (su) authorization. Strictly false by default.
+     */
+    public static boolean isRootAuthEnabled(Context ctx) {
+        if (ctx == null) return false;
+        return sp(ctx).getBoolean(KEY_ROOT_AUTH_ENABLED, false);
+    }
+
+    public static void setRootAuthEnabled(Context ctx, boolean enabled) {
+        if (ctx == null) return;
+        sp(ctx).edit().putBoolean(KEY_ROOT_AUTH_ENABLED, enabled).apply();
     }
 
     public static void clearAllDirtyFlags(Context ctx) {

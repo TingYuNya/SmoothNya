@@ -61,25 +61,7 @@
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|uiMode|density|fontScale" />
 
         <activity
-            android:name=".ui.DisplayStudioActivity"
-            android:exported="false"
-            android:resizeableActivity="true"
-            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|uiMode|density|fontScale" />
-
-        <activity
-            android:name=".ui.PermissionBackendsActivity"
-            android:exported="false"
-            android:resizeableActivity="true"
-            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|uiMode|density|fontScale" />
-
-        <activity
             android:name=".ui.DeviceCompatActivity"
-            android:exported="false"
-            android:resizeableActivity="true"
-            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|uiMode|density|fontScale" />
-
-        <activity
-            android:name=".ui.DiagnosticsCenterActivity"
             android:exported="false"
             android:resizeableActivity="true"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|uiMode|density|fontScale" />

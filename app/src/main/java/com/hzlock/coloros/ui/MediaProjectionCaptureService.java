@@ -12,6 +12,7 @@ import android.content.pm.ServiceInfo;
 import android.os.Build;
 import android.os.IBinder;
 
+import com.hzlock.coloros.MainActivity;
 import com.hzlock.coloros.R;
 
 /**
@@ -179,7 +180,7 @@ public final class MediaProjectionCaptureService extends Service {
     }
 
     private Notification buildOngoingNotification() {
-        Intent openIntent = new Intent(this, DisplayStudioActivity.class);
+        Intent openIntent = new Intent(this, MainActivity.class);
         openIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         int piFlags = PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE;
         PendingIntent contentPi = PendingIntent.getActivity(this, 10, openIntent, piFlags);

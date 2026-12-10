@@ -220,6 +220,14 @@ public final class BackendManager {
         }
     }
 
+    public boolean isBackendOperational(BackendId id) {
+        if (!isBackendEnabled(id)) {
+            return false;
+        }
+        PermissionBackend backend = getBackend(id);
+        return backend != null && backend.isConnected() && backend.getState() == BackendState.CONNECTED;
+    }
+
     /**
      * Enables or disables a backend on behalf of the user.
      * Note: for {@link BackendId#ROOT}, enabling a concrete {@link RootBackend} also requires

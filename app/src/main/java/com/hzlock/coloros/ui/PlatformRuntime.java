@@ -382,6 +382,10 @@ public final class PlatformRuntime {
 
         // 1. BackendManager wired with ShizukuHostAdapter -> existing ShizukuBridge
         this.backendManager = new BackendManager(new AppShizukuHostAdapter());
+        // Restore user's explicit persistent Root opt-in if previously authorized (strictly OFF by default)
+        if (Prefs.isRootAuthEnabled(appContext)) {
+            this.backendManager.setRootOptIn(true);
+        }
         this.backendManager.addHealthListener((id, prev, next, reason) ->
                 appendTrace("Backend " + id + ": " + prev + " -> " + next
                         + (reason != null && !reason.isEmpty() ? " (" + reason + ")" : "")));
