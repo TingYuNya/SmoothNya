@@ -11,14 +11,14 @@
 | JDK / Gradle / SDK | OpenJDK `17.0.20.1`, Gradle `8.11.1`, AGP `8.7.3`, Platform API `35`, Build-Tools `35.0.0` | PASS |
 | Native Toolchain | Android NDK `27.3.13750724`, CMake `3.31.6`, `-std=c++17 -O3 -Wall -Wextra` | PASS — **0 C++ compiler warnings** on `arm64-v8a` & `armeabi-v7a` |
 | ELF Dynamic Link Check | `llvm-readelf` on `libsmoothnya_gfx.so` (`arm64-v8a` & `armeabi-v7a`) | PASS — `libvulkan.so` is NOT in `DT_NEEDED` (loaded dynamically via `dlopen`); all JNI symbols exported |
-| Release APK Build | `powershell -ExecutionPolicy Bypass -File .\build.ps1` | PASS — `SmoothNya-Universal.apk` (`5,539,374` bytes) |
+| Release APK Build | `powershell -ExecutionPolicy Bypass -File .\build.ps1` | PASS — `SmoothNya-Universal.apk` (`5,555,042` bytes) |
 | APK Signature Check | `apksigner verify --print-certs .\SmoothNya-Universal.apk` | PASS — SHA-256 `148edb9bf30a3a96c00d1ac77cf7ed19a0387bbefead06306dc5a94c5e94841a` (exact match to persistent v1.4.x release keystore) |
 | APK Manifest Badging | `aapt2 dump badging .\SmoothNya-Universal.apk` | PASS — `com.hzlock.coloros`, `versionCode='10'`, `versionName='2.0.0'`, `minSdkVersion='28'`, `targetSdkVersion='35'`, `SmoothNya` / `丝滑喵` |
-| Physical ADB Live Verification | OPPO Find N6 `PLP120` (ColorOS 17 / Android 17 API 37, Shizuku authorized) | PASS — seamless `-r` upgrade over v1.4.4; cold start `327 ms` (inner `2248x2480`) / `330 ms` (cover `1140x2616`); all 3 floating-capsule tabs + `DeviceCompatActivity` verified visually with 0 crashes; native `libsmoothnya_gfx.so` dynamic Vulkan probe confirmed **Adreno (TM) 840 · Vulkan 1.4** (`38.6 C · NONE`); upgraded `FpsOverlayService` verified live (`120 Hz · 120 FPS` scrolling, `120 Hz · 26 FPS` decelerating, `120 Hz · 静止` idle) |
+| Physical ADB Live Verification | OPPO Find N6 `PLP120` (ColorOS 17 / Android 17 API 37, Shizuku authorized) | PASS — seamless `-r` upgrade over v1.4.4; cold start `265 ms` (unfolded inner `2248x2480` 4-column strip + centered 600dp gallery); animated sliding-pill 3-tab floating capsule (`刷新率` cat-ear Hz tile icon / `监控` / `设置`) verified visually with 0 crashes; `280 ms` SurfaceFlinger FPS HUD + live sparkline verified (`120 Hz · 120 FPS` scrolling -> `120 Hz · 2 FPS` idle within 0.5s, numeric only); background recording + `Download/SmoothNya/SmoothNya_FPS_*.csv` UTF-8 BOM export verified on Android 17 with zero storage permission |
 
 ---
 
-## 2. Automated JUnit 4 Test Results (`95 / 95 Passed`)
+## 2. Automated JUnit 4 Test Results (`96 / 96 Passed`)
 
 Executed with:
 
@@ -29,7 +29,7 @@ Executed with:
 | Module | Test Suite | Tests | Failures | Errors | Skipped | Time |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
 | `:app` | `com.hzlock.coloros.LegacyBaselineRegressionTest` | 4 | 0 | 0 | 0 | 0.009s |
-| `:app` | `com.hzlock.coloros.PlatformIntegrationTest` | 7 | 0 | 0 | 0 | 0.168s |
+| `:app` | `com.hzlock.coloros.PlatformIntegrationTest` | 8 | 0 | 0 | 0 | 0.174s |
 | `:core` | `com.hzlock.coloros.core.compatdb.CompatDatabaseTest` | 3 | 0 | 0 | 0 | 0.144s |
 | `:core` | `com.hzlock.coloros.core.display.FoldableDisplayCoordinatorTest` | 4 | 0 | 0 | 0 | 0.014s |
 | `:core` | `com.hzlock.coloros.core.engine.FallbackAndRecoveryTest` | 7 | 0 | 0 | 0 | 0.143s |
@@ -41,7 +41,7 @@ Executed with:
 | `:core` | `com.hzlock.coloros.core.vendor.VendorAndRefreshEngineTest` | 10 | 0 | 0 | 0 | 0.149s |
 | `:native-gfx` | `com.hzlock.coloros.nativegfx.NativeFrameGenAndNeuralTest` | 3 | 0 | 0 | 0 | 0.012s |
 | `:native-gfx` | `com.hzlock.coloros.nativegfx.NativeGfxConfigTest` | 5 | 0 | 0 | 0 | 0.004s |
-| **TOTAL** | **13 Test Suites** | **95** | **0** | **0** | **0** | **4.815s** |
+| **TOTAL** | **13 Test Suites** | **96** | **0** | **0** | **0** | **4.821s** |
 
 ---
 
@@ -60,7 +60,7 @@ Executed with:
 | 9 | `MediaProjection` user consent denial | Covered (`SuperResolutionEngineTest`) | Pending physical device verification |
 | 10 | Capture session `onStop()` / revocation teardown | Covered (`SuperResolutionEngineTest`, `MediaProjectionCaptureController`) | Pending physical device verification |
 | 11 | Recursive self-capture feedback loop detection | Covered (`SuperResolutionEngineTest` static display collision + 8x8 FNV oscillation detector) | Pending physical device verification |
-| 12 | Floating overlay touch compatibility & real SurfaceFlinger FPS HUD | Covered (`FpsOverlayService` non-touchable `alpha <= 0.80f`, Android 17 `RequestedLayerState` + `SurfaceFlinger --latency` parser unit test) | Verified live on Find N6 Android 17: top-center frosted capsule (`120 Hz · 120 FPS · 39 C` scrolling, `26 FPS` decelerating, `静止` idle), non-blocking |
+| 12 | Floating overlay touch compatibility, live FPS curve & CSV export | Covered (`FpsOverlayService` non-touchable `alpha <= 0.80f`, 500ms sparse-frame safe parser + `FpsSessionStore` 1% Low/CSV unit tests) | Verified live on Find N6 Android 17: top-center frosted capsule with live sparkline (`120 Hz · 120 FPS` scrolling -> `120 Hz · 2 FPS` idle in <0.5s, numeric only) + `Download/SmoothNya/SmoothNya_FPS_*.csv` export |
 | 13 | Foldable inner/outer screen switching & isolation | Covered (`FoldableDisplayCoordinatorTest` Find N6 `1140x2616` vs `2248x2480`) | Legacy UI/rate switch verified on Find N6; v2.0.0 coordinator pending live run |
 | 14 | 120 Hz / 90 Hz / 60 Hz / Auto switching | Covered (`LegacyBaselineRegressionTest`, `VendorAndRefreshEngineTest`, `FallbackAndRecoveryTest`) | Verified on Find N6 ColorOS 17.0.1; Find X8 Ultra ColorOS 16.1 pending v1.4.3+/v2.0.0 re-test |
 | 15 | Resolution scaling & 15s unconfirmed `wm size` rollback | Covered (`ResolutionEngineTest`, `PlatformIntegrationTest` `WmConfirmSession` auto-rollback) | Pending physical device verification |

@@ -1,5 +1,9 @@
 package com.hzlock.coloros;
 
+import android.animation.Animator;
+import android.animation.AnimatorListenerAdapter;
+import android.animation.ArgbEvaluator;
+import android.animation.ValueAnimator;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.BroadcastReceiver;
@@ -21,7 +25,6 @@ import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.Icon;
 import android.graphics.drawable.RippleDrawable;
 import android.hardware.display.DisplayManager;
-import android.media.projection.MediaProjectionManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -39,40 +42,31 @@ import android.view.ViewOutlineProvider;
 import android.view.Window;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
-import android.widget.EditText;
+import android.view.animation.Interpolator;
+import android.view.animation.PathInterpolator;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
-import android.widget.SeekBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
 import com.hzlock.coloros.core.permission.BackendId;
 import com.hzlock.coloros.core.permission.BackendManager;
 import com.hzlock.coloros.core.permission.ExecResult;
-import com.hzlock.coloros.core.recovery.RecoveryReport;
-import com.hzlock.coloros.core.recovery.RecoveryTrigger;
-import com.hzlock.coloros.core.resolution.ResolutionEngine;
-import com.hzlock.coloros.core.resolution.ResolutionPlan;
-import com.hzlock.coloros.core.resolution.ResolutionRequest;
-import com.hzlock.coloros.core.resolution.WmConfirmSession;
-import com.hzlock.coloros.core.superres.MediaProjectionCaptureController;
-import com.hzlock.coloros.core.superres.SrAlgorithm;
-import com.hzlock.coloros.core.superres.SrConfig;
-import com.hzlock.coloros.core.superres.SrPresentationMode;
-import com.hzlock.coloros.core.superres.SrQualityPreset;
-import com.hzlock.coloros.core.superres.SrTelemetry;
 import com.hzlock.coloros.ui.DeviceCompatActivity;
+import com.hzlock.coloros.ui.FpsChartView;
 import com.hzlock.coloros.ui.FpsOverlayService;
+import com.hzlock.coloros.ui.FpsSessionStore;
 import com.hzlock.coloros.ui.HyperUiKit;
-import com.hzlock.coloros.ui.MediaProjectionCaptureService;
 import com.hzlock.coloros.ui.PlatformRuntime;
 
+import java.text.SimpleDateFormat;
 import java.util.Arrays;
-import java.util.EnumMap;
+import java.util.Collections;
+import java.util.Date;
+import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -80,12 +74,11 @@ public class MainActivity extends Activity {
 
     private static final String GITHUB_REPO_URL = "https://github.com/TingYuNya/SmoothNya";
     private static final String AUTHOR_NAME = "TingYuNya";
-    private static final int REQ_MEDIA_PROJECTION = 2201;
 
-    // 3-Tab Floating Capsule Bottom Navigation
+    // 3-Tab Floating Capsule Bottom Navigation: Refresh · Monitor · Settings
     private static final String STATE_ACTIVE_TAB = "smoothnya_active_tab";
     private static final int TAB_REFRESH = 0;
-    private static final int TAB_ENHANCE = 1;
+    private static final int TAB_MONITOR = 1;
     private static final int TAB_SETTINGS = 2;
     private static final int TAB_COUNT = 3;
 
@@ -94,23 +87,14 @@ public class MainActivity extends Activity {
     private static final int GRID_COLS_2 = 2;
     private static final int GRID_COLS_4 = 4;
 
-    private static final int[] SCALE_OPTIONS = new int[]{100, 85, 75, 60};
-    private static final SrAlgorithm[] SIMPLE_SR_ALGS = new SrAlgorithm[]{
-            SrAlgorithm.AMD_FSR1,
-            SrAlgorithm.AMD_CAS,
-            SrAlgorithm.ANIME4K
-    };
-    private static final SrQualityPreset[] SIMPLE_SR_PRESETS = new SrQualityPreset[]{
-            SrQualityPreset.QUALITY,
-            SrQualityPreset.BALANCED,
-            SrQualityPreset.PERFORMANCE
-    };
+    // Silky overshoot spring curve for sliding capsule indicator
+    private static final Interpolator CAPSULE_SPRING = new PathInterpolator(0.22f, 1.08f, 0.36f, 1f);
 
     private DisplayManager displayManager;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final ExecutorService bgExec = Executors.newSingleThreadExecutor();
 
-    // Root FrameLayout (content column + subtle bottom fade scrim + floating capsule nav)
+    // Root FrameLayout (content column + subtle bottom fade scrim + animated floating capsule)
     private FrameLayout rootView;
     private LinearLayout mainColumn;
     private LinearLayout topBarWrap;
@@ -121,17 +105,21 @@ public class MainActivity extends Activity {
     private LinearLayout tabBodyHost;
     private View bottomScrim;
 
-    // Floating Capsule Bottom Navigation Bar
-    private LinearLayout floatingNavCapsule;
+    // Animated Floating Capsule Navigation Bar
+    private FrameLayout floatingNavCapsule;
+    private FrameLayout navCapsuleTrack;
+    private View navIndicatorPill;
     private final LinearLayout[] navTabItems = new LinearLayout[TAB_COUNT];
     private final ImageView[] navTabIcons = new ImageView[TAB_COUNT];
     private final TextView[] navTabLabels = new TextView[TAB_COUNT];
+    private ValueAnimator navSlideAnimator;
     private int activeTab = TAB_REFRESH;
     private int mountedTab = -1;
+    private boolean activityResumed = false;
 
-    // Tab section containers
+    // Tab body containers
     private LinearLayout secRefreshTab;
-    private LinearLayout secEnhanceTab;
+    private LinearLayout secMonitorTab;
     private LinearLayout secSettingsTab;
 
     // Tab 0 (Refresh) controls
@@ -163,24 +151,23 @@ public class MainActivity extends Activity {
     private HyperSwitch swDisableAdfr;
     private HyperSwitch swPowerSaveDisable;
 
-    // Tab 1 (Enhance) controls
+    // Tab 1 (Monitor: Live FPS HUD + Curve + Recorder + History Export)
+    private TextView tvMonitorBigFps;
+    private TextView tvMonitorSub;
+    private TextView btnRecordToggle;
+    private FpsChartView dashboardChart;
+    private TextView tvKpiAvg;
+    private TextView tvKpiLow1;
+    private TextView tvKpiMin;
+    private TextView tvKpiTemp;
+    private LinearLayout historyActionBar;
     private HyperSwitch swFpsOverlay;
-    private TextView tvSrStatePill;
-    private TextView tvSrDesc;
-    private TextView tvSharpnessVal;
-    private TextView btnSrToggle;
-    private final Map<SrAlgorithm, TextView> srAlgChips = new EnumMap<>(SrAlgorithm.class);
-    private final Map<SrQualityPreset, TextView> srPresetChips = new EnumMap<>(SrQualityPreset.class);
-    private SrAlgorithm selectedSrAlg = SrAlgorithm.AMD_FSR1;
-    private SrQualityPreset selectedSrPreset = SrQualityPreset.QUALITY;
-    private float selectedSharpness = 0.55f;
-
-    private final TextView[] scaleChips = new TextView[SCALE_OPTIONS.length];
-    private int selectedScalePct = 100;
-    private TextView tvScalePreview;
-    private EditText etGamePackage;
-    private AlertDialog activeWmDialog;
-    private WmConfirmSession activeWmSession;
+    private HyperSwitch swHudCurve;
+    private HyperSwitch swHudTemp;
+    private LinearLayout historyListContainer;
+    private List<FpsSessionStore.SessionRecord> savedSessions = Collections.emptyList();
+    private FpsSessionStore.SessionRecord inspectedSession = null; // null = live monitoring mode
+    private Boolean lastRenderedRecState = null;
 
     // Tab 2 (Settings) controls
     private TextView tvAuthModeBanner;
@@ -190,7 +177,7 @@ public class MainActivity extends Activity {
     private HyperSwitch swTileCycle;
     private HyperSwitch swBootRestore;
 
-    // Xiaomi HyperOS 2 / Flagship Clean Palette
+    // HyperOS 2 Clean Palette
     private boolean darkMode;
     private int colorBg;
     private int colorCard;
@@ -235,9 +222,19 @@ public class MainActivity extends Activity {
         @Override
         public void run() {
             updateLiveDisplayReadout();
+            if (activeTab == TAB_MONITOR && FpsOverlayService.isRecording()) {
+                updateMonitorHeaderAndControls();
+            }
             handler.postDelayed(this, 450);
         }
     };
+
+    private final FpsOverlayService.TelemetryListener fpsListener =
+            (latest, liveWindow, recording) -> runOnUiThread(() -> {
+                if (activeTab == TAB_MONITOR && inspectedSession == null) {
+                    renderLiveMonitorSample(latest, liveWindow, recording);
+                }
+            });
 
     private final DisplayManager.DisplayListener displayListener = new DisplayManager.DisplayListener() {
         @Override
@@ -295,7 +292,6 @@ public class MainActivity extends Activity {
         }
         displayManager = (DisplayManager) getSystemService(Context.DISPLAY_SERVICE);
         PowerSaveWatcherJobService.syncSchedule(this);
-        syncSrSelectionsFromRuntime();
         mountUi(true);
         ShizukuBridge.addListener(shizukuListener);
     }
@@ -309,6 +305,11 @@ public class MainActivity extends Activity {
     @SuppressWarnings("deprecation")
     @Override
     public void onBackPressed() {
+        if (activeTab == TAB_MONITOR && inspectedSession != null) {
+            inspectedSession = null;
+            refreshMonitorTabFull();
+            return;
+        }
         if (activeTab != TAB_REFRESH) {
             selectTab(TAB_REFRESH, true);
             return;
@@ -316,27 +317,11 @@ public class MainActivity extends Activity {
         super.onBackPressed();
     }
 
-    private void syncSrSelectionsFromRuntime() {
-        try {
-            SrConfig cfg = PlatformRuntime.getInstance(this).getDesiredSrConfig();
-            if (cfg != null) {
-                SrAlgorithm alg = cfg.getAlgorithm();
-                if (alg == SrAlgorithm.AMD_CAS || alg == SrAlgorithm.ANIME4K || alg == SrAlgorithm.AMD_FSR1) {
-                    selectedSrAlg = alg;
-                }
-                SrQualityPreset qp = cfg.getPreset();
-                if (qp == SrQualityPreset.QUALITY || qp == SrQualityPreset.BALANCED || qp == SrQualityPreset.PERFORMANCE) {
-                    selectedSrPreset = qp;
-                }
-                selectedSharpness = Math.max(0f, Math.min(1f, cfg.getSharpness()));
-            }
-        } catch (Throwable ignored) {}
-    }
-
     private void mountUi(boolean playEntrance) {
         lastDensity = getResources().getDisplayMetrics().density;
         lastFontScale = getResources().getConfiguration().fontScale;
         mountedTab = -1;
+        lastRenderedRecState = null;
         lastAppliedWidthPx = -1;
         lastSelectedRateId = -999;
         lastDisplayedHz = -1;
@@ -356,11 +341,11 @@ public class MainActivity extends Activity {
         rebuildRateGridIfNeeded(true);
         syncControlsFromPrefs();
         updateAppRulesRowStatus();
-        updateEnhanceSectionStatus();
         updateAuthSectionStatus();
         updateLiveDisplayReadout();
+        reloadSavedSessionsAsync();
 
-        updateTabHeaderAndCapsuleStyles(false);
+        updateTabHeaderAndCapsuleImmediate();
         mountActiveTabBody();
         applyResponsiveLayout(initW, false);
 
@@ -372,7 +357,11 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
-        dismissWmDialogQuietly();
+        if (navSlideAnimator != null) {
+            navSlideAnimator.cancel();
+        }
+        FpsOverlayService.removeListener(fpsListener);
+        FpsOverlayService.setDashboardWatching(this, false);
         bgExec.shutdownNow();
         ShizukuBridge.removeListener(shizukuListener);
         super.onDestroy();
@@ -381,6 +370,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        activityResumed = true;
         applySystemBarAppearance();
         if (displayManager != null) {
             displayManager.registerDisplayListener(displayListener, handler);
@@ -390,9 +380,14 @@ public class MainActivity extends Activity {
         rebuildRateGridIfNeeded(false);
         syncControlsFromPrefs();
         updateAppRulesRowStatus();
-        updateEnhanceSectionStatus();
         updateAuthSectionStatus();
         updateLiveDisplayReadout();
+        syncDashboardWatchingState();
+        FpsOverlayService.addListener(fpsListener);
+        if (activeTab == TAB_MONITOR) {
+            reloadSavedSessionsAsync();
+            refreshMonitorTabFull();
+        }
         if (rootView != null && rootView.getWidth() > 0) {
             applyResponsiveLayout(rootView.getWidth(), false);
         }
@@ -402,12 +397,20 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onPause() {
+        activityResumed = false;
         super.onPause();
         handler.removeCallbacks(ticker);
+        FpsOverlayService.removeListener(fpsListener);
+        FpsOverlayService.setDashboardWatching(this, false);
         if (displayManager != null) {
             displayManager.unregisterDisplayListener(displayListener);
         }
         unregisterPowerSaveWatchers();
+    }
+
+    private void syncDashboardWatchingState() {
+        boolean watch = activityResumed && (activeTab == TAB_MONITOR);
+        FpsOverlayService.setDashboardWatching(this, watch);
     }
 
     @Override
@@ -457,25 +460,8 @@ public class MainActivity extends Activity {
         }
     }
 
-    @Override
-    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
-        super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode == REQ_MEDIA_PROJECTION) {
-            if (resultCode == RESULT_OK && data != null) {
-                MediaProjectionCaptureService.attachProjectionResult(this, resultCode, data);
-                Toast.makeText(this, "已开启画面超分增强", Toast.LENGTH_SHORT).show();
-            } else {
-                MediaProjectionCaptureService.stopService(this);
-                PlatformRuntime.getInstance(this).stopCaptureAndEnhancementPipelines();
-                Toast.makeText(this, "已取消屏幕捕获授权", Toast.LENGTH_SHORT).show();
-            }
-            updateEnhanceSectionStatus();
-        }
-    }
-
     private void onDisplayEnvironmentChanged() {
         rebuildRateGridIfNeeded(false);
-        updateScalePreview();
         if (rootView != null && rootView.getWidth() > 0) {
             applyResponsiveLayout(rootView.getWidth(), true);
         }
@@ -699,21 +685,19 @@ public class MainActivity extends Activity {
     }
 
     // =========================================================================
-    // UI Construction (Root FrameLayout + Scrollable Content + Floating Capsule)
+    // UI Construction (Root FrameLayout + Scroll Body + Animated Floating Capsule)
     // =========================================================================
 
     private View buildUi() {
         rootView = new FrameLayout(this);
         rootView.setBackgroundColor(colorBg);
 
-        // Layer 1: Main vertical content column
         mainColumn = new LinearLayout(this);
         mainColumn.setOrientation(LinearLayout.VERTICAL);
         mainColumn.setBackgroundColor(colorBg);
         rootView.addView(mainColumn, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        // Pinned Top Bar (title fades in smoothly on scroll; live Hz badge visible on Tabs 1 & 2)
         topBarWrap = new LinearLayout(this);
         topBarWrap.setOrientation(LinearLayout.VERTICAL);
         topBarWrap.setBackgroundColor(colorBg);
@@ -749,7 +733,6 @@ public class MainActivity extends Activity {
         topBarWrap.addView(topBar);
         mainColumn.addView(topBarWrap);
 
-        // Scrollable Body (glides smoothly behind the floating capsule)
         scrollView = new ScrollView(this);
         scrollView.setBackgroundColor(colorBg);
         scrollView.setFillViewport(true);
@@ -762,9 +745,8 @@ public class MainActivity extends Activity {
         contentContainer.setOrientation(LinearLayout.VERTICAL);
         contentContainer.setLayoutParams(new ScrollView.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        contentContainer.setPadding(dp(16), dp(2), dp(16), dp(96));
+        contentContainer.setPadding(dp(16), dp(2), dp(16), dp(98));
 
-        // Page Header
         pageHeaderBlock = new LinearLayout(this);
         pageHeaderBlock.setOrientation(LinearLayout.VERTICAL);
 
@@ -793,19 +775,18 @@ public class MainActivity extends Activity {
         pageHeaderBlock.addView(tvSub, subLp);
         contentContainer.addView(pageHeaderBlock);
 
-        // Single harmonious centered body host (works seamlessly on phones, unfolded foldables & tablets!)
         tabBodyHost = new LinearLayout(this);
         tabBodyHost.setOrientation(LinearLayout.VERTICAL);
         contentContainer.addView(tabBodyHost, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         buildRefreshTab();
-        buildEnhanceTab();
+        buildMonitorTab();
         buildSettingsTab();
 
         scrollView.addView(contentContainer);
 
-        // Layer 2: Soft bottom fade scrim behind the floating capsule
+        // Soft bottom fade scrim behind floating capsule
         bottomScrim = new View(this);
         GradientDrawable scrimBg = new GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
@@ -814,16 +795,15 @@ public class MainActivity extends Activity {
         bottomScrim.setClickable(false);
         bottomScrim.setFocusable(false);
         rootView.addView(bottomScrim, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(94), Gravity.BOTTOM));
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(96), Gravity.BOTTOM));
 
-        // Layer 3: Floating Capsule Bottom Navigation Bar (3 Tabs)
+        // Animated Sliding-Pill Floating Capsule Navigation Bar
         buildFloatingNavCapsule();
         FrameLayout.LayoutParams capLp = new FrameLayout.LayoutParams(
-                dp(282), dp(60), Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+                dp(284), dp(62), Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
         capLp.bottomMargin = dp(14);
         rootView.addView(floatingNavCapsule, capLp);
 
-        // Edge-to-edge Window Insets
         rootView.setOnApplyWindowInsetsListener((v, insets) -> {
             if (Build.VERSION.SDK_INT >= 30) {
                 Insets safe = insets.getInsets(
@@ -861,7 +841,6 @@ public class MainActivity extends Activity {
             return insets;
         });
 
-        // Live Resize Listener (Cover <-> Unfolded Inner Screen, Split-Screen, Rotation)
         rootView.addOnLayoutChangeListener((v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
             int newW = right - left;
             int oldW = oldRight - oldLeft;
@@ -877,12 +856,14 @@ public class MainActivity extends Activity {
         return rootView;
     }
 
+    /**
+     * Floating Capsule with a single real sliding active indicator pill that glides smoothly
+     * across tabs with spring overshoot + subtle elastic stretch + icon bounce + color crossfade.
+     */
     private void buildFloatingNavCapsule() {
-        floatingNavCapsule = new LinearLayout(this);
-        floatingNavCapsule.setOrientation(LinearLayout.HORIZONTAL);
-        floatingNavCapsule.setGravity(Gravity.CENTER_VERTICAL);
+        floatingNavCapsule = new FrameLayout(this);
         floatingNavCapsule.setPadding(dp(6), dp(5), dp(6), dp(5));
-        floatingNavCapsule.setBackground(roundBg(colorCapsuleBg, 30, 0.9f, colorCapsuleStroke));
+        floatingNavCapsule.setBackground(roundBg(colorCapsuleBg, 31, 0.9f, colorCapsuleStroke));
         floatingNavCapsule.setElevation(dpf(12));
         floatingNavCapsule.setClipToOutline(true);
         if (Build.VERSION.SDK_INT >= 28) {
@@ -890,12 +871,46 @@ public class MainActivity extends Activity {
             floatingNavCapsule.setOutlineSpotShadowColor(darkMode ? 0x88000000 : 0x30000000);
         }
 
-        final String[] labels = new String[]{"刷新率", "增强", "设置"};
+        navCapsuleTrack = new FrameLayout(this);
+        floatingNavCapsule.addView(navCapsuleTrack, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        // Layer A: Sliding liquid-capsule active pill
+        navIndicatorPill = new View(this);
+        navIndicatorPill.setBackground(roundBg(colorAccentSoft, 26, 0f, 0));
+        navCapsuleTrack.addView(navIndicatorPill, new FrameLayout.LayoutParams(
+                dp(88), ViewGroup.LayoutParams.MATCH_PARENT, Gravity.START | Gravity.CENTER_VERTICAL));
+
+        // Keep sliding pill width & X synced whenever capsule resizes (phone <-> unfolded)
+        navCapsuleTrack.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or2, ob) -> {
+            int trackW = r - l;
+            if (trackW > 0) {
+                int slotW = trackW / TAB_COUNT;
+                ViewGroup.LayoutParams pLp = navIndicatorPill.getLayoutParams();
+                if (pLp.width != slotW) {
+                    pLp.width = slotW;
+                    navIndicatorPill.setLayoutParams(pLp);
+                }
+                if (navSlideAnimator == null || !navSlideAnimator.isRunning()) {
+                    navIndicatorPill.setTranslationX(activeTab * (float) slotW);
+                }
+            }
+        });
+
+        // Layer B: 3 Equal-Width Interactive Tab Buttons
+        LinearLayout tabRow = new LinearLayout(this);
+        tabRow.setOrientation(LinearLayout.HORIZONTAL);
+        tabRow.setGravity(Gravity.CENTER_VERTICAL);
+        navCapsuleTrack.addView(tabRow, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        final String[] labels = new String[]{"刷新率", "监控", "设置"};
         final int[] icons = new int[]{
-                R.drawable.ic_nav_refresh,
-                R.drawable.ic_nav_studio,
+                R.drawable.ic_qs_hz,         // Iconic SmoothNya cat-ear headphone Hz tile emblem!
+                R.drawable.ic_nav_monitor,
                 R.drawable.ic_nav_settings
         };
+        final int[] iconSizesDp = new int[]{21, 20, 19};
 
         for (int i = 0; i < TAB_COUNT; i++) {
             final int tabIdx = i;
@@ -909,7 +924,8 @@ public class MainActivity extends Activity {
             ImageView iv = new ImageView(this);
             iv.setImageResource(icons[i]);
             iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
-            item.addView(iv, new LinearLayout.LayoutParams(dp(19), dp(19)));
+            int sz = dp(iconSizesDp[i]);
+            item.addView(iv, new LinearLayout.LayoutParams(sz, sz));
 
             TextView tv = new TextView(this);
             tv.setText(labels[i]);
@@ -920,7 +936,7 @@ public class MainActivity extends Activity {
             tvLp.topMargin = dp(2);
             item.addView(tv, tvLp);
 
-            MotionKit.attachPressFeedback(item, 0.92f);
+            MotionKit.attachPressFeedback(item, 0.91f);
             item.setOnClickListener(v -> {
                 v.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK);
                 selectTab(tabIdx, true);
@@ -929,13 +945,8 @@ public class MainActivity extends Activity {
             navTabItems[i] = item;
             navTabIcons[i] = iv;
             navTabLabels[i] = tv;
-
-            LinearLayout.LayoutParams itemLp = new LinearLayout.LayoutParams(
-                    0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
-            if (i > 0) {
-                itemLp.leftMargin = dp(3);
-            }
-            floatingNavCapsule.addView(item, itemLp);
+            tabRow.addView(item, new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
         }
     }
 
@@ -947,33 +958,177 @@ public class MainActivity extends Activity {
             }
             return;
         }
+        final int prevTab = activeTab;
         activeTab = tabIndex;
-        updateTabHeaderAndCapsuleStyles(animate);
+
+        updateHeaderTextForTab();
+        animateCapsuleTransition(prevTab, activeTab, animate);
         mountActiveTabBody();
         if (scrollView != null) {
             scrollView.scrollTo(0, 0);
         }
         updateTopBarScrollAlpha(0);
-        updateEnhanceSectionStatus();
-        updateAuthSectionStatus();
+        syncDashboardWatchingState();
+
+        if (activeTab == TAB_MONITOR) {
+            reloadSavedSessionsAsync();
+            refreshMonitorTabFull();
+        } else if (activeTab == TAB_SETTINGS) {
+            updateAuthSectionStatus();
+        }
         updateLiveDisplayReadout();
 
+        // Directional spatial page transition (slides cleanly in the direction of tab travel)
         if (animate && tabBodyHost != null) {
             tabBodyHost.animate().cancel();
             if (MotionKit.isReducedMotion(this)) {
                 tabBodyHost.setAlpha(0.75f);
+                tabBodyHost.setTranslationX(0f);
                 tabBodyHost.setTranslationY(0f);
                 tabBodyHost.animate().alpha(1f).setDuration(110).start();
             } else {
+                float dir = (activeTab > prevTab) ? 1f : -1f;
                 tabBodyHost.setAlpha(0f);
-                tabBodyHost.setTranslationY(dpf(6));
+                tabBodyHost.setTranslationX(dir * dpf(14));
+                tabBodyHost.setTranslationY(0f);
                 tabBodyHost.animate()
                         .alpha(1f)
-                        .translationY(0f)
-                        .setDuration(170)
+                        .translationX(0f)
+                        .setDuration(210)
                         .setInterpolator(MotionKit.EXPO_OUT)
                         .start();
             }
+        }
+    }
+
+    private void animateCapsuleTransition(int fromTab, int toTab, boolean animate) {
+        if (navIndicatorPill == null || navCapsuleTrack == null) return;
+        if (navSlideAnimator != null) {
+            navSlideAnimator.cancel();
+            navSlideAnimator = null;
+        }
+
+        int trackW = navCapsuleTrack.getWidth();
+        float slotW = trackW > 0 ? (trackW / (float) TAB_COUNT) : dp(90);
+        float targetX = toTab * slotW;
+        boolean reduced = !animate || MotionKit.isReducedMotion(this) || trackW <= 0;
+
+        if (reduced) {
+            navIndicatorPill.setTranslationX(targetX);
+            navIndicatorPill.setScaleX(1f);
+            navIndicatorPill.setScaleY(1f);
+            applyStaticTabColors();
+            return;
+        }
+
+        final float startX = navIndicatorPill.getTranslationX();
+        final ArgbEvaluator argb = new ArgbEvaluator();
+        final int activeCol = colorAccent;
+        final int inactiveCol = colorTextSecondary;
+
+        // Immediately set non-involved tabs cleanly to inactive
+        for (int i = 0; i < TAB_COUNT; i++) {
+            if (i != fromTab && i != toTab) {
+                setTabVisualColor(i, inactiveCol, false);
+            }
+        }
+
+        // Elastic icon bounce on target tab
+        ImageView targetIcon = navTabIcons[toTab];
+        if (targetIcon != null) {
+            targetIcon.animate().cancel();
+            targetIcon.setScaleX(0.82f);
+            targetIcon.setScaleY(0.82f);
+            targetIcon.animate()
+                    .scaleX(1f)
+                    .scaleY(1f)
+                    .setDuration(250)
+                    .setInterpolator(CAPSULE_SPRING)
+                    .start();
+        }
+        ImageView prevIcon = navTabIcons[fromTab];
+        if (prevIcon != null) {
+            prevIcon.animate().cancel();
+            prevIcon.animate().scaleX(1f).scaleY(1f).setDuration(140).start();
+        }
+
+        navSlideAnimator = ValueAnimator.ofFloat(0f, 1f);
+        navSlideAnimator.setDuration(265);
+        navSlideAnimator.setInterpolator(CAPSULE_SPRING);
+        navSlideAnimator.addUpdateListener(anim -> {
+            float eased = (float) anim.getAnimatedValue();
+            float rawFrac = anim.getAnimatedFraction();
+            navIndicatorPill.setTranslationX(startX + (targetX - startX) * eased);
+
+            // Subtle liquid droplet stretch mid-flight, settles cleanly at 1.0
+            float wave = (float) Math.sin(Math.PI * Math.min(1f, Math.max(0f, rawFrac)));
+            navIndicatorPill.setScaleX(1f + 0.085f * wave);
+            navIndicatorPill.setScaleY(1f - 0.035f * wave);
+
+            float colorT = Math.min(1f, Math.max(0f, rawFrac * 1.25f));
+            int toCol = (int) argb.evaluate(colorT, inactiveCol, activeCol);
+            int fromCol = (int) argb.evaluate(colorT, activeCol, inactiveCol);
+            setTabVisualColor(toTab, toCol, colorT >= 0.4f);
+            setTabVisualColor(fromTab, fromCol, colorT < 0.4f);
+        });
+        navSlideAnimator.addListener(new AnimatorListenerAdapter() {
+            @Override
+            public void onAnimationEnd(Animator animation) {
+                navIndicatorPill.setScaleX(1f);
+                navIndicatorPill.setScaleY(1f);
+                applyStaticTabColors();
+            }
+        });
+        navSlideAnimator.start();
+    }
+
+    private void updateTabHeaderAndCapsuleImmediate() {
+        updateHeaderTextForTab();
+        applyStaticTabColors();
+        if (navCapsuleTrack != null && navIndicatorPill != null && navCapsuleTrack.getWidth() > 0) {
+            float slotW = navCapsuleTrack.getWidth() / (float) TAB_COUNT;
+            navIndicatorPill.setTranslationX(activeTab * slotW);
+        }
+    }
+
+    private void updateHeaderTextForTab() {
+        if (tvLargeTitle == null || tvTopBarTitle == null || tvSub == null) return;
+        switch (activeTab) {
+            case TAB_MONITOR:
+                tvLargeTitle.setText("帧率监控");
+                tvTopBarTitle.setText("帧率监控");
+                tvSub.setText("实时 FPS 悬浮窗 · 动态波形曲线 · 历史录制与 CSV 导出");
+                break;
+            case TAB_SETTINGS:
+                tvLargeTitle.setText("设置");
+                tvTopBarTitle.setText("设置");
+                tvSub.setText("授权模式 · 快捷磁贴 · 设备与恢复");
+                break;
+            case TAB_REFRESH:
+            default:
+                tvLargeTitle.setText("丝滑喵");
+                tvTopBarTitle.setText("丝滑喵");
+                tvSub.setText(DeviceProfile.getDeviceDisplayName() + " · " + DeviceProfile.getRomLabel());
+                break;
+        }
+    }
+
+    private void applyStaticTabColors() {
+        for (int i = 0; i < TAB_COUNT; i++) {
+            boolean selected = (i == activeTab);
+            setTabVisualColor(i, selected ? colorAccent : colorTextSecondary, selected);
+        }
+    }
+
+    private void setTabVisualColor(int idx, int color, boolean mediumWeight) {
+        if (idx < 0 || idx >= TAB_COUNT) return;
+        if (navTabIcons[idx] != null) {
+            navTabIcons[idx].setImageTintList(ColorStateList.valueOf(color));
+        }
+        if (navTabLabels[idx] != null) {
+            navTabLabels[idx].setTextColor(color);
+            navTabLabels[idx].setTypeface(Typeface.create(
+                    mediumWeight ? "sans-serif-medium" : "sans-serif", Typeface.NORMAL));
         }
     }
 
@@ -982,8 +1137,8 @@ public class MainActivity extends Activity {
         mountedTab = activeTab;
         tabBodyHost.removeAllViews();
         switch (activeTab) {
-            case TAB_ENHANCE:
-                tabBodyHost.addView(secEnhanceTab);
+            case TAB_MONITOR:
+                tabBodyHost.addView(secMonitorTab);
                 break;
             case TAB_SETTINGS:
                 tabBodyHost.addView(secSettingsTab);
@@ -992,50 +1147,6 @@ public class MainActivity extends Activity {
             default:
                 tabBodyHost.addView(secRefreshTab);
                 break;
-        }
-    }
-
-    private void updateTabHeaderAndCapsuleStyles(boolean animatePop) {
-        if (tvLargeTitle != null && tvTopBarTitle != null && tvSub != null) {
-            switch (activeTab) {
-                case TAB_ENHANCE:
-                    tvLargeTitle.setText("显示增强");
-                    tvTopBarTitle.setText("显示增强");
-                    tvSub.setText("实时帧率浮窗 · FSR 1.0 超分 · 分辨率缩放");
-                    break;
-                case TAB_SETTINGS:
-                    tvLargeTitle.setText("设置");
-                    tvTopBarTitle.setText("设置");
-                    tvSub.setText("授权模式 · 快捷磁贴 · 设备与恢复");
-                    break;
-                case TAB_REFRESH:
-                default:
-                    tvLargeTitle.setText("丝滑喵");
-                    tvTopBarTitle.setText("丝滑喵");
-                    tvSub.setText(DeviceProfile.getDeviceDisplayName() + " · " + DeviceProfile.getRomLabel());
-                    break;
-            }
-        }
-
-        for (int i = 0; i < TAB_COUNT; i++) {
-            boolean selected = (i == activeTab);
-            if (navTabItems[i] != null) {
-                navTabItems[i].setBackground(selected
-                        ? roundBg(colorAccentSoft, 25, 0f, 0)
-                        : null);
-                if (selected && animatePop) {
-                    MotionKit.animatePop(navTabItems[i]);
-                }
-            }
-            if (navTabIcons[i] != null) {
-                navTabIcons[i].setImageTintList(ColorStateList.valueOf(
-                        selected ? colorAccent : colorTextSecondary));
-            }
-            if (navTabLabels[i] != null) {
-                navTabLabels[i].setTextColor(selected ? colorAccent : colorTextSecondary);
-                navTabLabels[i].setTypeface(Typeface.create(
-                        selected ? "sans-serif-medium" : "sans-serif", Typeface.NORMAL));
-            }
         }
     }
 
@@ -1055,14 +1166,13 @@ public class MainActivity extends Activity {
     }
 
     // =========================================================================
-    // Tab 0: Refresh Rate (Clean, Beginner-Friendly, Zero Jargon)
+    // Tab 0: Refresh Rate (Clean, Zero Jargon, Beginner-Friendly)
     // =========================================================================
 
     private void buildRefreshTab() {
         secRefreshTab = new LinearLayout(this);
         secRefreshTab.setOrientation(LinearLayout.VERTICAL);
 
-        // Hero Card: Big Live Hz + Right Status Pill + 1-line clean screen summary
         heroCard = createHyperCard();
         heroCard.setPadding(dp(20), dp(18), dp(20), dp(16));
 
@@ -1133,7 +1243,6 @@ public class MainActivity extends Activity {
 
         secRefreshTab.addView(heroCard, cardMargin(0, 14));
 
-        // Refresh Rate Mode Selector Card (4-across on unfolded/wide screens, 2x2 on phones!)
         secRefreshTab.addView(createSectionHeader("刷新率档位"));
         LinearLayout modeCard = createHyperCard();
         modeCard.setPadding(dp(12), dp(12), dp(12), dp(12));
@@ -1150,7 +1259,6 @@ public class MainActivity extends Activity {
 
         secRefreshTab.addView(modeCard, cardMargin(0, 14));
 
-        // Practical Strategy Card (4 clean, plain-language options)
         secRefreshTab.addView(createSectionHeader("锁帧选项"));
         LinearLayout strategyCard = createHyperCard();
         boolean hasVrr = RefreshController.hasVrrService();
@@ -1200,234 +1308,525 @@ public class MainActivity extends Activity {
     }
 
     // =========================================================================
-    // Tab 1: Display Enhancement (FPS HUD + Clean FSR 1.0 SR + Safe Resolution)
+    // Tab 1: Monitor (Real-Time FPS Curve, Floating HUD Options & History CSV)
     // =========================================================================
 
-    private void buildEnhanceTab() {
-        secEnhanceTab = new LinearLayout(this);
-        secEnhanceTab.setOrientation(LinearLayout.VERTICAL);
+    private void buildMonitorTab() {
+        secMonitorTab = new LinearLayout(this);
+        secMonitorTab.setOrientation(LinearLayout.VERTICAL);
         HyperUiKit.Palette uiPalette = HyperUiKit.Palette.from(this);
 
-        // Card 1: Real-Time Refresh Rate & Foreground FPS Overlay
-        secEnhanceTab.addView(createSectionHeader("实时监控"));
+        // Card 1: Live FPS Curve Dashboard + One-Tap Session Recording
+        secMonitorTab.addView(createSectionHeader("实时曲线与录制"));
+        LinearLayout chartCard = createHyperCard();
+        chartCard.setPadding(dp(18), dp(16), dp(18), dp(16));
+
+        LinearLayout headRow = new LinearLayout(this);
+        headRow.setOrientation(LinearLayout.HORIZONTAL);
+        headRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        LinearLayout metricTexts = new LinearLayout(this);
+        metricTexts.setOrientation(LinearLayout.VERTICAL);
+
+        tvMonitorBigFps = new TextView(this);
+        tvMonitorBigFps.setText("-- FPS");
+        tvMonitorBigFps.setTextSize(30);
+        tvMonitorBigFps.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        tvMonitorBigFps.setFontFeatureSettings("tnum");
+        tvMonitorBigFps.setTextColor(colorTextPrimary);
+        metricTexts.addView(tvMonitorBigFps);
+
+        tvMonitorSub = new TextView(this);
+        tvMonitorSub.setText("实时监测中 · 280ms 采样");
+        tvMonitorSub.setTextSize(12);
+        tvMonitorSub.setMaxLines(1);
+        tvMonitorSub.setEllipsize(TextUtils.TruncateAt.END);
+        tvMonitorSub.setTextColor(colorTextSecondary);
+        metricTexts.addView(tvMonitorSub);
+
+        headRow.addView(metricTexts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        btnRecordToggle = HyperUiKit.createActionButton(
+                this, uiPalette, "开始录制", colorAccent, colorAccentSoft, 0,
+                v -> onRecordToggleClicked());
+        btnRecordToggle.setPadding(dp(16), dp(9), dp(16), dp(9));
+        headRow.addView(btnRecordToggle);
+        chartCard.addView(headRow);
+
+        dashboardChart = new FpsChartView(this, false);
+        dashboardChart.applyTheme(darkMode, colorAccent);
+        LinearLayout.LayoutParams chartLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(160));
+        chartLp.topMargin = dp(12);
+        chartCard.addView(dashboardChart, chartLp);
+
+        // 4-Column KPI Row: Avg | 1% Low | Min | Peak Temp
+        LinearLayout kpiRow = new LinearLayout(this);
+        kpiRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams kpiLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        kpiLp.topMargin = dp(12);
+        kpiRow.setLayoutParams(kpiLp);
+
+        tvKpiAvg = addKpiTile(kpiRow, "平均", "--", false);
+        tvKpiLow1 = addKpiTile(kpiRow, "1% Low", "--", true);
+        tvKpiMin = addKpiTile(kpiRow, "最低", "--", true);
+        tvKpiTemp = addKpiTile(kpiRow, "峰值温度", "--", true);
+        chartCard.addView(kpiRow);
+
+        // Contextual Bar when inspecting a recorded session: Export CSV / Copy / Back to Live
+        historyActionBar = new LinearLayout(this);
+        historyActionBar.setOrientation(LinearLayout.HORIZONTAL);
+        historyActionBar.setVisibility(View.GONE);
+        LinearLayout.LayoutParams habLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        habLp.topMargin = dp(12);
+        historyActionBar.setLayoutParams(habLp);
+
+        TextView btnExportCsv = HyperUiKit.createActionButton(
+                this, uiPalette, "导出 CSV", colorAccent, colorAccentSoft, 0,
+                v -> exportInspectedSessionCsv());
+        historyActionBar.addView(btnExportCsv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView btnCopyStats = HyperUiKit.createActionButton(
+                this, uiPalette, "复制战报", colorTextPrimary, colorSubTile, 0,
+                v -> copyInspectedSessionSummary());
+        LinearLayout.LayoutParams cpLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        cpLp.leftMargin = dp(8);
+        historyActionBar.addView(btnCopyStats, cpLp);
+
+        TextView btnBackLive = HyperUiKit.createActionButton(
+                this, uiPalette, "回到实时", colorTextSecondary, colorPillInactive, 0,
+                v -> {
+                    inspectedSession = null;
+                    refreshMonitorTabFull();
+                });
+        LinearLayout.LayoutParams blLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.9f);
+        blLp.leftMargin = dp(8);
+        historyActionBar.addView(btnBackLive, blLp);
+
+        chartCard.addView(historyActionBar);
+        secMonitorTab.addView(chartCard, cardMargin(0, 14));
+
+        // Card 2: Floating HUD Controls
+        secMonitorTab.addView(createSectionHeader("悬浮窗选项"));
         LinearLayout hudCard = createHyperCard();
+
         swFpsOverlay = new HyperSwitch(this);
         swFpsOverlay.setTheme(darkMode, colorAccent);
         swFpsOverlay.setChecked(FpsOverlayService.isRunning(), false);
         swFpsOverlay.setOnCheckedChangeListener((sw, isChecked) -> onFpsOverlayToggled(isChecked));
         hudCard.addView(createHyperSwitchRow(
                 "实时帧率悬浮窗",
-                "顶部居中简洁胶囊显示实时刷新率、前台真实 FPS（需 Shizuku / Root）与温度",
-                swFpsOverlay, true, true));
-        secEnhanceTab.addView(hudCard, cardMargin(0, 14));
+                "顶部居中胶囊显示实时刷新率与前台 FPS（需 Shizuku / Root）",
+                swFpsOverlay, true, false));
+        hudCard.addView(createHairlineDivider(18));
 
-        // Card 2: Rootless Super-Resolution (FSR 1.0 / CAS / Anime4K ONLY)
-        secEnhanceTab.addView(createSectionHeader("画面超分（免 Root）"));
-        LinearLayout srCard = createHyperCard();
-        srCard.setPadding(dp(18), dp(16), dp(18), dp(16));
-
-        LinearLayout srHead = new LinearLayout(this);
-        srHead.setOrientation(LinearLayout.HORIZONTAL);
-        srHead.setGravity(Gravity.CENTER_VERTICAL);
-
-        TextView tvSrTitle = new TextView(this);
-        tvSrTitle.setText("画质增强算法");
-        tvSrTitle.setTextSize(16);
-        tvSrTitle.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        tvSrTitle.setTextColor(colorTextPrimary);
-        srHead.addView(tvSrTitle, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        tvSrStatePill = HyperUiKit.createStatusPill(this, "待机", colorTextSecondary, colorPillInactive);
-        srHead.addView(tvSrStatePill);
-        srCard.addView(srHead);
-
-        // 3 Algorithm Chips
-        LinearLayout algRow = new LinearLayout(this);
-        algRow.setOrientation(LinearLayout.HORIZONTAL);
-        LinearLayout.LayoutParams arLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        arLp.topMargin = dp(12);
-        algRow.setLayoutParams(arLp);
-        srAlgChips.clear();
-        for (int i = 0; i < SIMPLE_SR_ALGS.length; i++) {
-            final SrAlgorithm alg = SIMPLE_SR_ALGS[i];
-            TextView chip = HyperUiKit.createChip(this, uiPalette, shortSrAlgName(alg), alg == selectedSrAlg, v -> {
-                selectedSrAlg = alg;
-                pushSrConfigToRuntime();
-                updateEnhanceSectionStatus();
-            });
-            chip.setGravity(Gravity.CENTER);
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-            if (i > 0) lp.leftMargin = dp(8);
-            algRow.addView(chip, lp);
-            srAlgChips.put(alg, chip);
-        }
-        srCard.addView(algRow);
-
-        tvSrDesc = new TextView(this);
-        tvSrDesc.setTextSize(12);
-        tvSrDesc.setTextColor(colorTextSecondary);
-        LinearLayout.LayoutParams srdLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        srdLp.topMargin = dp(8);
-        srCard.addView(tvSrDesc, srdLp);
-
-        // 3 Quality Presets
-        LinearLayout presetRow = new LinearLayout(this);
-        presetRow.setOrientation(LinearLayout.HORIZONTAL);
-        LinearLayout.LayoutParams prLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        prLp.topMargin = dp(12);
-        presetRow.setLayoutParams(prLp);
-        srPresetChips.clear();
-        for (int i = 0; i < SIMPLE_SR_PRESETS.length; i++) {
-            final SrQualityPreset qp = SIMPLE_SR_PRESETS[i];
-            TextView chip = HyperUiKit.createChip(this, uiPalette, shortSrPresetName(qp), qp == selectedSrPreset, v -> {
-                selectedSrPreset = qp;
-                pushSrConfigToRuntime();
-                updateEnhanceSectionStatus();
-            });
-            chip.setGravity(Gravity.CENTER);
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-            if (i > 0) lp.leftMargin = dp(8);
-            presetRow.addView(chip, lp);
-            srPresetChips.put(qp, chip);
-        }
-        srCard.addView(presetRow);
-
-        // Sharpness Slider
-        LinearLayout sharpHead = new LinearLayout(this);
-        sharpHead.setOrientation(LinearLayout.HORIZONTAL);
-        sharpHead.setGravity(Gravity.CENTER_VERTICAL);
-        LinearLayout.LayoutParams shLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        shLp.topMargin = dp(14);
-        sharpHead.setLayoutParams(shLp);
-
-        TextView tvSharpLbl = new TextView(this);
-        tvSharpLbl.setText("锐化强度");
-        tvSharpLbl.setTextSize(13.5f);
-        tvSharpLbl.setTextColor(colorTextPrimary);
-        sharpHead.addView(tvSharpLbl, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        tvSharpnessVal = new TextView(this);
-        tvSharpnessVal.setText(Math.round(selectedSharpness * 100f) + "%");
-        tvSharpnessVal.setTextSize(13.5f);
-        tvSharpnessVal.setFontFeatureSettings("tnum");
-        tvSharpnessVal.setTextColor(colorAccent);
-        sharpHead.addView(tvSharpnessVal);
-        srCard.addView(sharpHead);
-
-        SeekBar sbSharp = new SeekBar(this);
-        sbSharp.setMax(100);
-        sbSharp.setProgress(Math.round(selectedSharpness * 100f));
-        sbSharp.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override
-            public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
-                selectedSharpness = progress / 100f;
-                if (tvSharpnessVal != null) {
-                    tvSharpnessVal.setText(progress + "%");
-                }
-                if (fromUser) {
-                    pushSrConfigToRuntime();
-                }
-            }
-
-            @Override
-            public void onStartTrackingTouch(SeekBar seekBar) {}
-
-            @Override
-            public void onStopTrackingTouch(SeekBar seekBar) {}
+        swHudCurve = new HyperSwitch(this);
+        swHudCurve.setTheme(darkMode, colorAccent);
+        swHudCurve.setChecked(Prefs.isHudShowCurve(this), false);
+        swHudCurve.setOnCheckedChangeListener((sw, isChecked) -> {
+            Prefs.setHudShowCurve(this, isChecked);
+            FpsOverlayService.applyHudPreferences(this);
         });
-        srCard.addView(sbSharp);
+        hudCard.addView(createHyperSwitchRow(
+                "悬浮窗显示 FPS 曲线",
+                "在悬浮窗内实时绘制近期帧率波动波形",
+                swHudCurve, false, false));
+        hudCard.addView(createHairlineDivider(18));
 
-        btnSrToggle = HyperUiKit.createActionButton(
-                this, uiPalette, "开启画面超分", colorAccent, colorAccentSoft, 0,
-                v -> toggleSuperResolutionCapture());
-        LinearLayout.LayoutParams btLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        btLp.topMargin = dp(12);
-        srCard.addView(btnSrToggle, btLp);
+        swHudTemp = new HyperSwitch(this);
+        swHudTemp.setTheme(darkMode, colorAccent);
+        swHudTemp.setChecked(Prefs.isHudShowTemp(this), false);
+        swHudTemp.setOnCheckedChangeListener((sw, isChecked) -> {
+            Prefs.setHudShowTemp(this, isChecked);
+            FpsOverlayService.applyHudPreferences(this);
+        });
+        hudCard.addView(createHyperSwitchRow(
+                "悬浮窗显示电池温度",
+                "同步显示当前机身电池温度，过热时变红提示",
+                swHudTemp, false, true));
 
-        secEnhanceTab.addView(srCard, cardMargin(0, 14));
+        secMonitorTab.addView(hudCard, cardMargin(0, 14));
 
-        // Card 3: Simple Safe Resolution Scaling
-        secEnhanceTab.addView(createSectionHeader("分辨率缩放（需 Shizuku / Root）"));
-        LinearLayout resCard = createHyperCard();
-        resCard.setPadding(dp(18), dp(16), dp(18), dp(16));
+        // Card 3: Recorded History List & One-Tap Export
+        secMonitorTab.addView(createSectionHeader("历史录制记录"));
+        LinearLayout historyCard = createHyperCard();
+        historyListContainer = new LinearLayout(this);
+        historyListContainer.setOrientation(LinearLayout.VERTICAL);
+        historyCard.addView(historyListContainer);
+        secMonitorTab.addView(historyCard, cardMargin(0, 14));
+    }
 
-        LinearLayout scaleRow = new LinearLayout(this);
-        scaleRow.setOrientation(LinearLayout.HORIZONTAL);
-        for (int i = 0; i < SCALE_OPTIONS.length; i++) {
-            final int pct = SCALE_OPTIONS[i];
-            String lbl = (pct == 100) ? "原生" : (pct + "%");
-            TextView chip = HyperUiKit.createChip(this, uiPalette, lbl, pct == selectedScalePct, v -> {
-                selectedScalePct = pct;
-                updateScalePreview();
-            });
-            chip.setGravity(Gravity.CENTER);
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-            if (i > 0) lp.leftMargin = dp(8);
-            scaleRow.addView(chip, lp);
-            scaleChips[i] = chip;
-        }
-        resCard.addView(scaleRow);
+    private TextView addKpiTile(LinearLayout parent, String label, String initialVal, boolean addLeftMargin) {
+        LinearLayout tile = new LinearLayout(this);
+        tile.setOrientation(LinearLayout.VERTICAL);
+        tile.setGravity(Gravity.CENTER_HORIZONTAL);
+        tile.setBackground(roundBg(colorSubTile, 12, 0f, 0));
+        tile.setPadding(dp(6), dp(9), dp(6), dp(9));
 
-        tvScalePreview = new TextView(this);
-        tvScalePreview.setTextSize(12.5f);
-        tvScalePreview.setFontFeatureSettings("tnum");
-        tvScalePreview.setTextColor(colorTextSecondary);
-        LinearLayout.LayoutParams spLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        spLp.topMargin = dp(10);
-        resCard.addView(tvScalePreview, spLp);
+        TextView tvVal = new TextView(this);
+        tvVal.setText(initialVal);
+        tvVal.setTextSize(15f);
+        tvVal.setSingleLine(true);
+        tvVal.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        tvVal.setFontFeatureSettings("tnum");
+        tvVal.setTextColor(colorTextPrimary);
+        tile.addView(tvVal);
 
-        etGamePackage = new EditText(this);
-        etGamePackage.setHint("选填游戏包名（留空缩放全局，15 秒确认）");
-        etGamePackage.setTextSize(13f);
-        etGamePackage.setTextColor(colorTextPrimary);
-        etGamePackage.setHintTextColor(colorTextSecondary);
-        etGamePackage.setSingleLine(true);
-        etGamePackage.setBackground(roundBg(colorSubTile, 12, 0f, 0));
-        etGamePackage.setPadding(dp(12), dp(10), dp(12), dp(10));
-        LinearLayout.LayoutParams etLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        etLp.topMargin = dp(10);
-        resCard.addView(etGamePackage, etLp);
+        TextView tvLbl = new TextView(this);
+        tvLbl.setText(label);
+        tvLbl.setTextSize(11f);
+        tvLbl.setSingleLine(true);
+        tvLbl.setTextColor(colorTextSecondary);
+        LinearLayout.LayoutParams lLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lLp.topMargin = dp(2);
+        tile.addView(tvLbl, lLp);
 
-        LinearLayout resBtns = new LinearLayout(this);
-        resBtns.setOrientation(LinearLayout.HORIZONTAL);
-        LinearLayout.LayoutParams rbLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        rbLp.topMargin = dp(12);
-        resBtns.setLayoutParams(rbLp);
-
-        TextView btnApplyScale = HyperUiKit.createActionButton(
-                this, uiPalette, "应用缩放", colorAccent, colorAccentSoft, 0,
-                v -> applySimpleResolutionScale());
-        resBtns.addView(btnApplyScale, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.1f));
-
-        TextView btnResetScale = HyperUiKit.createActionButton(
-                this, uiPalette, "恢复原生", colorTextPrimary, colorSubTile, 0,
-                v -> resetSimpleResolutionScale());
-        LinearLayout.LayoutParams rsLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.9f);
-        rsLp.leftMargin = dp(10);
-        resBtns.addView(btnResetScale, rsLp);
-        resCard.addView(resBtns);
-
-        secEnhanceTab.addView(resCard, cardMargin(0, 14));
-        updateScalePreview();
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        if (addLeftMargin) lp.leftMargin = dp(7);
+        parent.addView(tile, lp);
+        return tvVal;
     }
 
     // =========================================================================
-    // Tab 2: Settings (Simple Auth: Free / Shizuku / Root + Utilities + About)
+    // Tab 1 Actions: HUD Toggle, Session Recording, Live Curve & CSV Export
+    // =========================================================================
+
+    private void onFpsOverlayToggled(boolean enable) {
+        if (enable) {
+            if (!Settings.canDrawOverlays(this)) {
+                swFpsOverlay.setOnCheckedChangeListener(null);
+                swFpsOverlay.setChecked(false, true);
+                swFpsOverlay.setOnCheckedChangeListener((sw, isChecked) -> onFpsOverlayToggled(isChecked));
+                try {
+                    Intent intent = new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                            Uri.parse("package:" + getPackageName()));
+                    startActivity(intent);
+                    Toast.makeText(this, "请先授予悬浮窗权限，再返回开启", Toast.LENGTH_LONG).show();
+                } catch (Throwable t) {
+                    Toast.makeText(this, "请前往系统设置授予悬浮窗权限", Toast.LENGTH_LONG).show();
+                }
+                return;
+            }
+            if (!FpsOverlayService.start(this)) {
+                swFpsOverlay.setOnCheckedChangeListener(null);
+                swFpsOverlay.setChecked(false, true);
+                swFpsOverlay.setOnCheckedChangeListener((sw, isChecked) -> onFpsOverlayToggled(isChecked));
+                Toast.makeText(this, "悬浮窗启动失败", Toast.LENGTH_SHORT).show();
+            }
+        } else {
+            FpsOverlayService.stop(this);
+        }
+    }
+
+    private void onRecordToggleClicked() {
+        if (FpsOverlayService.isRecording()) {
+            bgExec.execute(() -> {
+                FpsSessionStore.SessionRecord saved = FpsOverlayService.stopRecordingAndSave(this);
+                List<FpsSessionStore.SessionRecord> updated =
+                        FpsSessionStore.loadAllSessionsFromDir(FpsSessionStore.getSessionsDir(this));
+                handler.post(() -> {
+                    savedSessions = updated;
+                    inspectedSession = saved;
+                    refreshMonitorTabFull();
+                    Toast.makeText(this,
+                            saved != null ? "录制已保存（点击可导出 CSV 或复制战报）" : "采样时间过短，未保存",
+                            Toast.LENGTH_LONG).show();
+                });
+            });
+        } else {
+            inspectedSession = null;
+            FpsOverlayService.startRecording(this);
+            updateMonitorHeaderAndControls();
+            Toast.makeText(this, "已开始后台录制帧率，切去游戏后返回即可停止并导出", Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void reloadSavedSessionsAsync() {
+        bgExec.execute(() -> {
+            List<FpsSessionStore.SessionRecord> list =
+                    FpsSessionStore.loadAllSessionsFromDir(FpsSessionStore.getSessionsDir(this));
+            handler.post(() -> {
+                savedSessions = list;
+                renderHistoryList();
+            });
+        });
+    }
+
+    private void refreshMonitorTabFull() {
+        if (tvMonitorBigFps == null) return;
+        updateMonitorHeaderAndControls();
+        if (inspectedSession != null) {
+            renderInspectedSession(inspectedSession);
+        } else {
+            List<FpsSessionStore.Sample> liveBuf = FpsOverlayService.isRecording()
+                    ? FpsOverlayService.getRecordingBufferSnapshot()
+                    : FpsOverlayService.getLiveRingSnapshot();
+            renderLiveMonitorSample(
+                    FpsOverlayService.getLatestSample(),
+                    liveBuf,
+                    FpsOverlayService.isRecording());
+        }
+        renderHistoryList();
+    }
+
+    private void updateMonitorHeaderAndControls() {
+        if (btnRecordToggle == null) return;
+        boolean rec = FpsOverlayService.isRecording();
+        if (lastRenderedRecState == null || lastRenderedRecState != rec) {
+            lastRenderedRecState = rec;
+            btnRecordToggle.setText(rec ? "停止并保存" : "开始录制");
+            btnRecordToggle.setTextColor(rec ? colorRed : colorAccent);
+            btnRecordToggle.setBackground(HyperUiKit.rippleRounded(
+                    this, colorRipple, rec ? colorRedSoft : colorAccentSoft, 14, 0f, 0));
+        }
+
+        if (swFpsOverlay != null && swFpsOverlay.isChecked() != FpsOverlayService.isRunning()) {
+            swFpsOverlay.setOnCheckedChangeListener(null);
+            swFpsOverlay.setChecked(FpsOverlayService.isRunning(), false);
+            swFpsOverlay.setOnCheckedChangeListener((sw, isChecked) -> onFpsOverlayToggled(isChecked));
+        }
+        if (inspectedSession == null && rec && tvMonitorSub != null) {
+            tvMonitorSub.setText("后台录制中 · " + FpsSessionStore.formatDuration(
+                    FpsOverlayService.getRecordingElapsedMs()));
+        }
+    }
+
+    private void renderLiveMonitorSample(
+            FpsSessionStore.Sample latest,
+            List<FpsSessionStore.Sample> window,
+            boolean recording) {
+        if (tvMonitorBigFps == null || dashboardChart == null) return;
+        historyActionBar.setVisibility(View.GONE);
+        updateMonitorHeaderAndControls();
+
+        float panelMaxHz = Math.max(60f, DeviceProfile.getDisplayMaxHz(getActiveDisplaySafe()));
+        if (latest != null) {
+            boolean hasAppFps = latest.fps >= 0f;
+            int shownVal = Math.max(0, Math.round(hasAppFps ? latest.fps : latest.displayHz));
+            String unit = hasAppFps ? " FPS" : " Hz";
+            tvMonitorBigFps.setText(shownVal + unit);
+            tvMonitorBigFps.setTextColor(shownVal == 0
+                    ? colorTextSecondary
+                    : FpsOverlayService.colorForRate(shownVal));
+
+            if (recording) {
+                tvMonitorSub.setText("后台录制中 · " + FpsSessionStore.formatDuration(
+                        FpsOverlayService.getRecordingElapsedMs())
+                        + (latest.packageName.isEmpty() ? "" : (" · " + shortPkgLabel(latest.packageName))));
+            } else if (hasAppFps) {
+                tvMonitorSub.setText("实时监测 · 屏幕 " + Math.round(latest.displayHz) + " Hz"
+                        + (latest.packageName.isEmpty() ? "" : (" · " + shortPkgLabel(latest.packageName))));
+            } else {
+                tvMonitorSub.setText("当前为免权模式（显示刷新率；授权 Shizuku / Root 可测前台 FPS）");
+            }
+            dashboardChart.applyTheme(darkMode, shownVal == 0 ? colorAccent : FpsOverlayService.colorForRate(shownVal));
+        } else {
+            tvMonitorBigFps.setText("-- FPS");
+            tvMonitorBigFps.setTextColor(colorTextPrimary);
+            dashboardChart.applyTheme(darkMode, colorAccent);
+        }
+
+        List<FpsSessionStore.Sample> plotList = recording
+                ? FpsOverlayService.getRecordingBufferSnapshot()
+                : window;
+        dashboardChart.setSamples(plotList, panelMaxHz);
+        renderStatsIntoKpis(FpsSessionStore.computeStats(plotList));
+    }
+
+    private void renderInspectedSession(FpsSessionStore.SessionRecord rec) {
+        if (rec == null || tvMonitorBigFps == null || dashboardChart == null) return;
+        historyActionBar.setVisibility(View.VISIBLE);
+        FpsSessionStore.SessionStats st = rec.stats;
+        String unit = st.hasRealAppFps ? " FPS" : " Hz";
+        tvMonitorBigFps.setText(String.format(Locale.US, "%.1f%s", st.avgFps, unit));
+        tvMonitorBigFps.setTextColor(FpsOverlayService.colorForRate(Math.round(st.avgFps)));
+
+        SimpleDateFormat sdf = new SimpleDateFormat("MM-dd HH:mm", Locale.US);
+        String pkg = st.dominantPackage.isEmpty() ? "全局画面" : shortPkgLabel(st.dominantPackage);
+        tvMonitorSub.setText("回看记录 · " + pkg + " · " + sdf.format(new Date(rec.startTimeMs))
+                + " · 时长 " + FpsSessionStore.formatDuration(st.durationMs));
+
+        dashboardChart.applyTheme(darkMode, colorAccent);
+        dashboardChart.setSamples(rec.samples, Math.max(60f, st.avgDisplayHz));
+        renderStatsIntoKpis(st);
+    }
+
+    private void renderStatsIntoKpis(FpsSessionStore.SessionStats st) {
+        if (tvKpiAvg == null) return;
+        if (st == null || st.sampleCount == 0) {
+            tvKpiAvg.setText("--");
+            tvKpiLow1.setText("--");
+            tvKpiMin.setText("--");
+            tvKpiTemp.setText("--");
+            return;
+        }
+        tvKpiAvg.setText(String.format(Locale.US, "%.1f", st.avgFps));
+        tvKpiLow1.setText(String.format(Locale.US, "%.1f", st.onePercentLowFps));
+        tvKpiMin.setText(String.format(Locale.US, "%.0f", st.minFps));
+        tvKpiTemp.setText(Float.isNaN(st.peakTempC)
+                ? "--"
+                : String.format(Locale.US, "%.1f°C", st.peakTempC));
+    }
+
+    private void renderHistoryList() {
+        if (historyListContainer == null) return;
+        historyListContainer.removeAllViews();
+        if (savedSessions == null || savedSessions.isEmpty()) {
+            TextView tvEmpty = new TextView(this);
+            tvEmpty.setText("暂无录制记录。点击上方「开始录制」，切去打游戏或刷应用后返回保存，即可查看完整 FPS 曲线并导出 CSV。");
+            tvEmpty.setTextSize(12.5f);
+            tvEmpty.setLineSpacing(dpf(2.5f), 1f);
+            tvEmpty.setTextColor(colorTextSecondary);
+            tvEmpty.setPadding(dp(18), dp(18), dp(18), dp(18));
+            historyListContainer.addView(tvEmpty);
+            return;
+        }
+
+        SimpleDateFormat sdf = new SimpleDateFormat("MM-dd HH:mm", Locale.US);
+        int count = savedSessions.size();
+        for (int i = 0; i < count; i++) {
+            final FpsSessionStore.SessionRecord rec = savedSessions.get(i);
+            final boolean topRound = (i == 0);
+            final boolean botRound = (i == count - 1);
+            if (i > 0) {
+                historyListContainer.addView(createHairlineDivider(18));
+            }
+            boolean selected = inspectedSession != null && inspectedSession.id.equals(rec.id);
+
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(dp(18), dp(13), dp(14), dp(13));
+            row.setBackground(selected
+                    ? roundBg(colorSubTileActive, 0, 0f, 0)
+                    : hyperRowRipple(topRound, botRound));
+            row.setClickable(true);
+            row.setFocusable(true);
+            row.setOnClickListener(v -> {
+                v.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK);
+                inspectedSession = rec;
+                refreshMonitorTabFull();
+                if (scrollView != null) {
+                    scrollView.smoothScrollTo(0, 0);
+                }
+            });
+
+            LinearLayout texts = new LinearLayout(this);
+            texts.setOrientation(LinearLayout.VERTICAL);
+
+            FpsSessionStore.SessionStats st = rec.stats;
+            String title = (st.dominantPackage.isEmpty() ? "全局画面" : shortPkgLabel(st.dominantPackage))
+                    + " · " + FpsSessionStore.formatDuration(st.durationMs);
+            TextView tvT = new TextView(this);
+            tvT.setText(title);
+            tvT.setTextSize(15f);
+            tvT.setSingleLine(true);
+            tvT.setEllipsize(TextUtils.TruncateAt.END);
+            tvT.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+            tvT.setTextColor(selected ? colorAccent : colorTextPrimary);
+            texts.addView(tvT);
+
+            String unit = st.hasRealAppFps ? "FPS" : "Hz";
+            String sub = String.format(
+                    Locale.US,
+                    "%s · 均 %.1f %s · 1%% Low %.1f",
+                    sdf.format(new Date(rec.startTimeMs)),
+                    st.avgFps, unit, st.onePercentLowFps);
+            TextView tvD = new TextView(this);
+            tvD.setText(sub);
+            tvD.setTextSize(12f);
+            tvD.setFontFeatureSettings("tnum");
+            tvD.setTextColor(colorTextSecondary);
+            LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            dLp.topMargin = dp(2);
+            texts.addView(tvD, dLp);
+
+            row.addView(texts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            TextView btnDel = new TextView(this);
+            btnDel.setText("删除");
+            btnDel.setTextSize(12f);
+            btnDel.setTextColor(colorTextSecondary);
+            btnDel.setPadding(dp(10), dp(6), dp(10), dp(6));
+            btnDel.setBackground(roundBg(colorPillInactive, 10, 0f, 0));
+            btnDel.setOnClickListener(v -> confirmDeleteSession(rec));
+            row.addView(btnDel);
+
+            historyListContainer.addView(row);
+        }
+    }
+
+    private void exportInspectedSessionCsv() {
+        final FpsSessionStore.SessionRecord rec = inspectedSession;
+        if (rec == null) return;
+        bgExec.execute(() -> {
+            FpsSessionStore.ExportResult res = FpsSessionStore.exportSessionToDownloads(this, rec);
+            handler.post(() -> Toast.makeText(this,
+                    res.ok ? ("已导出 CSV 至：" + res.locationLabel)
+                            : ("导出失败：" + res.error),
+                    Toast.LENGTH_LONG).show());
+        });
+    }
+
+    private void copyInspectedSessionSummary() {
+        if (inspectedSession == null) return;
+        try {
+            String summary = FpsSessionStore.formatShareableSummary(inspectedSession);
+            ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm != null) {
+                cm.setPrimaryClip(ClipData.newPlainText("SmoothNya FPS Summary", summary));
+                Toast.makeText(this, "已复制帧率战报，可直接粘贴分享", Toast.LENGTH_LONG).show();
+            }
+        } catch (Throwable t) {
+            Toast.makeText(this, "复制失败：" + t.getMessage(), Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void confirmDeleteSession(FpsSessionStore.SessionRecord rec) {
+        new AlertDialog.Builder(this)
+                .setTitle("删除这条帧率记录？")
+                .setMessage("删除后无法恢复（如已导出 CSV，下载目录文件不受影响）。")
+                .setPositiveButton("删除", (d, w) -> bgExec.execute(() -> {
+                    FpsSessionStore.deleteSessionFromDir(FpsSessionStore.getSessionsDir(this), rec.id);
+                    List<FpsSessionStore.SessionRecord> updated =
+                            FpsSessionStore.loadAllSessionsFromDir(FpsSessionStore.getSessionsDir(this));
+                    handler.post(() -> {
+                        if (inspectedSession != null && inspectedSession.id.equals(rec.id)) {
+                            inspectedSession = null;
+                        }
+                        savedSessions = updated;
+                        refreshMonitorTabFull();
+                    });
+                }))
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private String shortPkgLabel(String pkg) {
+        if (pkg == null || pkg.isEmpty()) return "系统桌面";
+        try {
+            CharSequence label = getPackageManager().getApplicationLabel(
+                    getPackageManager().getApplicationInfo(pkg, 0));
+            if (label != null && label.length() > 0) {
+                return label.toString();
+            }
+        } catch (Throwable ignored) {}
+        int lastDot = pkg.lastIndexOf('.');
+        return (lastDot > 0 && lastDot < pkg.length() - 1) ? pkg.substring(lastDot + 1) : pkg;
+    }
+
+    // =========================================================================
+    // Tab 2: Settings (Simple Auth: Free / Shizuku / Root + Tile + Restore)
     // =========================================================================
 
     private void buildSettingsTab() {
         secSettingsTab = new LinearLayout(this);
         secSettingsTab.setOrientation(LinearLayout.VERTICAL);
 
-        // Card 1: Authorization Mode (Beginner Free / Shizuku / Persistent Root)
         secSettingsTab.addView(createSectionHeader("授权模式"));
         LinearLayout authCard = createHyperCard();
 
@@ -1447,7 +1846,7 @@ public class MainActivity extends Activity {
 
         View shizukuRow = createHyperChevronRow(
                 "Shizuku 常态化授权",
-                "推荐折腾玩家：解锁静止防掉帧、真实前台 FPS 监控与分辨率缩放",
+                "推荐折腾玩家：解锁静止防掉帧与实时前台 FPS 曲线监测",
                 "检测中",
                 v -> {
                     v.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK);
@@ -1480,7 +1879,6 @@ public class MainActivity extends Activity {
 
         secSettingsTab.addView(authCard, cardMargin(0, 14));
 
-        // Card 2: Quick Tile & Boot Restore
         secSettingsTab.addView(createSectionHeader("快捷方式与自启"));
         LinearLayout autoCard = createHyperCard();
 
@@ -1512,13 +1910,12 @@ public class MainActivity extends Activity {
 
         secSettingsTab.addView(autoCard, cardMargin(0, 14));
 
-        // Card 3: Safety Restore & About
         secSettingsTab.addView(createSectionHeader("恢复与关于"));
         LinearLayout aboutCard = createHyperCard();
 
         aboutCard.addView(createHyperChevronRow(
                 "一键恢复默认设置",
-                "关闭悬浮窗与超分，恢复原生分辨率与系统自动刷新率",
+                "关闭悬浮窗与录制，恢复系统自动刷新率",
                 "恢复",
                 v -> {
                     v.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK);
@@ -1529,7 +1926,7 @@ public class MainActivity extends Activity {
 
         aboutCard.addView(createHyperChevronRow(
                 "设备信息与问题反馈",
-                "查看机型、屏幕、GPU 能力并一键复制诊断信息（不含隐私）",
+                "查看机型、屏幕、硬件能力并一键复制诊断信息（不含隐私）",
                 "查看",
                 v -> {
                     v.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK);
@@ -1546,13 +1943,13 @@ public class MainActivity extends Activity {
     }
 
     // =========================================================================
-    // Responsive & Foldable Layout Engine (Clean Centered Gallery on Foldables!)
+    // Responsive & Foldable Gallery Layout Engine
     // =========================================================================
 
     private static int resolveModeColsForWidthDp(float widthDp) {
         if (widthDp < 320f) return GRID_COLS_1;
-        if (widthDp >= 520f) return GRID_COLS_4; // Sleek 4-across row on unfolded foldables & tablets!
-        return GRID_COLS_2;                      // Classic 2x2 grid on phones & cover screens
+        if (widthDp >= 520f) return GRID_COLS_4;
+        return GRID_COLS_2;
     }
 
     private void applyResponsiveLayout(int liveWidthPx, boolean animate) {
@@ -1570,7 +1967,6 @@ public class MainActivity extends Activity {
             minPad = dp(16);
             maxContentPx = safeWidthPx;
         } else if (widthDp < 840f) {
-            // Unfolded foldable (e.g. Find N6 691dp): crisp centered 600dp gallery column!
             minPad = dp(24);
             maxContentPx = dp(600);
         } else {
@@ -1582,14 +1978,12 @@ public class MainActivity extends Activity {
         int leftPad = insetLeftPx + sidePad;
         int rightPad = insetRightPx + sidePad;
 
-        // Bottom padding reserves exact breathing space so content scrolls completely past the floating capsule
-        contentContainer.setPadding(leftPad, dp(2), rightPad, insetBottomPx + dp(96));
+        contentContainer.setPadding(leftPad, dp(2), rightPad, insetBottomPx + dp(98));
         topBar.setPadding(leftPad + dp(4), dp(4), rightPad + dp(4), dp(4));
 
-        // Update floating capsule width & bottom safe margin
         if (floatingNavCapsule != null) {
             FrameLayout.LayoutParams capLp = (FrameLayout.LayoutParams) floatingNavCapsule.getLayoutParams();
-            int targetCapW = (widthDp >= 560f) ? dp(312) : Math.min(safeWidthPx - dp(36), dp(280));
+            int targetCapW = (widthDp >= 560f) ? dp(316) : Math.min(safeWidthPx - dp(36), dp(284));
             int targetBottom = insetBottomPx + dp(14);
             if (capLp.width != targetCapW || capLp.bottomMargin != targetBottom) {
                 capLp.width = targetCapW;
@@ -1599,21 +1993,19 @@ public class MainActivity extends Activity {
         }
         if (bottomScrim != null) {
             FrameLayout.LayoutParams scLp = (FrameLayout.LayoutParams) bottomScrim.getLayoutParams();
-            int targetH = insetBottomPx + dp(92);
+            int targetH = insetBottomPx + dp(94);
             if (scLp.height != targetH) {
                 scLp.height = targetH;
                 bottomScrim.setLayoutParams(scLp);
             }
         }
 
-        // Rebuild Refresh Rate tiles into 4-across (unfolded) or 2x2 (phone)
         int wantCols = resolveModeColsForWidthDp(widthDp);
         if (wantCols != desiredModeCols) {
             desiredModeCols = wantCols;
             rebuildRateGridIfNeeded(true);
         }
 
-        // Only stack Hero pill on tiny ultra-narrow floating windows (< 305dp); NEVER on phones or foldables!
         float heroInnerDp = Math.min(widthDp - 32f, 600f) - 40f;
         boolean stackHeroPill = (heroInnerDp < 275f);
         if (stackHeroPill != lastStackHeroPill) {
@@ -1667,7 +2059,6 @@ public class MainActivity extends Activity {
         rateCheckIcons = new ImageView[n];
 
         if (desiredModeCols == GRID_COLS_4 && n >= 3 && n <= 4) {
-            // Single sleek horizontal row on unfolded foldables & tablets!
             LinearLayout row = new LinearLayout(this);
             row.setOrientation(LinearLayout.HORIZONTAL);
             for (int i = 0; i < n; i++) {
@@ -1736,9 +2127,9 @@ public class MainActivity extends Activity {
         tile.setOrientation(LinearLayout.VERTICAL);
         tile.setPadding(
                 dp(compactWideRow ? 12 : 14),
-                dp(compactWideRow ? 13 : 13),
+                dp(13),
                 dp(compactWideRow ? 12 : 14),
-                dp(compactWideRow ? 13 : 13));
+                dp(13));
         tile.setClickable(true);
         tile.setFocusable(true);
 
@@ -1792,322 +2183,7 @@ public class MainActivity extends Activity {
     }
 
     // =========================================================================
-    // Tab 1 Actions: FPS Overlay, Super-Resolution, Safe Resolution Scaling
-    // =========================================================================
-
-    private void onFpsOverlayToggled(boolean enable) {
-        if (enable) {
-            if (!Settings.canDrawOverlays(this)) {
-                swFpsOverlay.setOnCheckedChangeListener(null);
-                swFpsOverlay.setChecked(false, true);
-                swFpsOverlay.setOnCheckedChangeListener((sw, isChecked) -> onFpsOverlayToggled(isChecked));
-                try {
-                    Intent intent = new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                            Uri.parse("package:" + getPackageName()));
-                    startActivity(intent);
-                    Toast.makeText(this, "请先授予悬浮窗权限，再返回开启", Toast.LENGTH_LONG).show();
-                } catch (Throwable t) {
-                    Toast.makeText(this, "请前往系统设置授予悬浮窗权限", Toast.LENGTH_LONG).show();
-                }
-                return;
-            }
-            boolean started = FpsOverlayService.start(this);
-            if (!started) {
-                swFpsOverlay.setOnCheckedChangeListener(null);
-                swFpsOverlay.setChecked(false, true);
-                swFpsOverlay.setOnCheckedChangeListener((sw, isChecked) -> onFpsOverlayToggled(isChecked));
-                Toast.makeText(this, "悬浮窗启动失败", Toast.LENGTH_SHORT).show();
-            }
-        } else {
-            FpsOverlayService.stop(this);
-        }
-    }
-
-    private void pushSrConfigToRuntime() {
-        try {
-            PlatformRuntime rt = PlatformRuntime.getInstance(this);
-            SrConfig cfg = SrConfig.builder()
-                    .algorithm(selectedSrAlg)
-                    .preset(selectedSrPreset)
-                    .sharpness(selectedSharpness)
-                    .outputSize(1920, 1080)
-                    .presentationMode(SrPresentationMode.FLOATING_PREVIEW)
-                    .autoPerformanceAdjust(true)
-                    .enableNeuralBenchmarkGate(true)
-                    .build();
-            rt.updateDesiredSrConfig(cfg);
-        } catch (Throwable ignored) {}
-    }
-
-    @SuppressWarnings("deprecation")
-    private void toggleSuperResolutionCapture() {
-        PlatformRuntime rt = PlatformRuntime.getInstance(this);
-        if (MediaProjectionCaptureService.isFgsRunning() || rt.getSuperResolutionEngine().getState().isActive()) {
-            MediaProjectionCaptureService.stopService(this);
-            rt.stopCaptureAndEnhancementPipelines();
-            updateEnhanceSectionStatus();
-            Toast.makeText(this, "已停止画面超分", Toast.LENGTH_SHORT).show();
-            return;
-        }
-        pushSrConfigToRuntime();
-        MediaProjectionCaptureService.startForegroundFirst(this);
-        rt.startSuperResolution(rt.getDesiredSrConfig());
-        Intent consent = rt.consumePendingConsentIntent();
-        if (consent == null) {
-            try {
-                MediaProjectionManager mpm =
-                        (MediaProjectionManager) getSystemService(Context.MEDIA_PROJECTION_SERVICE);
-                if (mpm != null) {
-                    consent = MediaProjectionCaptureController.buildScreenCaptureIntent(
-                            mpm, Build.VERSION.SDK_INT, true);
-                }
-            } catch (Throwable t) {
-                MediaProjectionCaptureService.stopService(this);
-                Toast.makeText(this, "无法请求屏幕捕获授权", Toast.LENGTH_SHORT).show();
-                return;
-            }
-        }
-        if (consent != null) {
-            startActivityForResult(consent, REQ_MEDIA_PROJECTION);
-        } else {
-            MediaProjectionCaptureService.stopService(this);
-            Toast.makeText(this, "当前系统不支持免 Root 屏幕捕获", Toast.LENGTH_SHORT).show();
-        }
-    }
-
-    private void updateEnhanceSectionStatus() {
-        if (tvSrDesc == null) return;
-        try {
-            HyperUiKit.Palette uiPalette = HyperUiKit.Palette.from(this);
-            for (Map.Entry<SrAlgorithm, TextView> e : srAlgChips.entrySet()) {
-                HyperUiKit.styleChip(this, uiPalette, e.getValue(), e.getKey() == selectedSrAlg);
-            }
-            for (Map.Entry<SrQualityPreset, TextView> e : srPresetChips.entrySet()) {
-                HyperUiKit.styleChip(this, uiPalette, e.getValue(), e.getKey() == selectedSrPreset);
-            }
-            tvSrDesc.setText(plainSrAlgDesc(selectedSrAlg));
-
-            SrTelemetry sr = PlatformRuntime.getInstance(this).getSuperResolutionEngine().getTelemetry();
-            boolean active = MediaProjectionCaptureService.isFgsRunning() || sr.getState().isActive();
-            if (tvSrStatePill != null) {
-                HyperUiKit.styleStatusPill(
-                        this,
-                        tvSrStatePill,
-                        active ? ("运行中 · " + shortSrAlgName(selectedSrAlg)) : "待机",
-                        active ? colorGreen : colorTextSecondary,
-                        active ? colorGreenSoft : colorPillInactive);
-            }
-            if (btnSrToggle != null) {
-                btnSrToggle.setText(active ? "停止画面超分" : "开启画面超分");
-                btnSrToggle.setTextColor(active ? colorRed : colorAccent);
-                btnSrToggle.setBackground(HyperUiKit.rippleRounded(
-                        this, colorRipple, active ? colorRedSoft : colorAccentSoft, 14, 0f, 0));
-            }
-            if (swFpsOverlay != null && swFpsOverlay.isChecked() != FpsOverlayService.isRunning()) {
-                swFpsOverlay.setOnCheckedChangeListener(null);
-                swFpsOverlay.setChecked(FpsOverlayService.isRunning(), false);
-                swFpsOverlay.setOnCheckedChangeListener((sw, isChecked) -> onFpsOverlayToggled(isChecked));
-            }
-        } catch (Throwable ignored) {}
-    }
-
-    private void updateScalePreview() {
-        if (tvScalePreview == null) return;
-        HyperUiKit.Palette uiPalette = HyperUiKit.Palette.from(this);
-        for (int i = 0; i < SCALE_OPTIONS.length; i++) {
-            if (scaleChips[i] != null) {
-                HyperUiKit.styleChip(this, uiPalette, scaleChips[i], SCALE_OPTIONS[i] == selectedScalePct);
-            }
-        }
-        Display d = getActiveDisplaySafe();
-        int nw = 1080;
-        int nh = 2400;
-        if (d != null && d.getMode() != null) {
-            nw = d.getMode().getPhysicalWidth();
-            nh = d.getMode().getPhysicalHeight();
-        }
-        if (selectedScalePct == 100) {
-            tvScalePreview.setText(String.format(Locale.US, "当前原生分辨率：%d × %d（不缩放）", nw, nh));
-            return;
-        }
-        try {
-            ResolutionEngine.ScaledDimensions dims = ResolutionEngine.computeScaledDimensions(
-                    nw, nh, selectedScalePct / 100f, 0, 0, true);
-            tvScalePreview.setText(String.format(
-                    Locale.US, "目标预览：%d × %d  →  %d × %d（%d%%）",
-                    nw, nh, dims.getWidth(), dims.getHeight(), selectedScalePct));
-        } catch (Throwable t) {
-            tvScalePreview.setText("比例超出安全范围");
-        }
-    }
-
-    private void applySimpleResolutionScale() {
-        if (selectedScalePct == 100) {
-            resetSimpleResolutionScale();
-            return;
-        }
-        final String pkg = etGamePackage != null ? etGamePackage.getText().toString().trim() : "";
-        final float ratio = selectedScalePct / 100f;
-        bgExec.execute(() -> {
-            PlatformRuntime rt = PlatformRuntime.getInstance(this);
-            try {
-                if (!pkg.isEmpty()) {
-                    ResolutionRequest req = ResolutionRequest.builder()
-                            .displayId(Display.DEFAULT_DISPLAY)
-                            .packageName(pkg)
-                            .scaleRatio(ratio)
-                            .appIsGameCategory(true)
-                            .allowGlobalWmFallback(false)
-                            .build();
-                    ResolutionEngine.ResolutionApplyResult res =
-                            rt.getResolutionEngine().apply(req, Build.VERSION.SDK_INT);
-                    handler.post(() -> Toast.makeText(this,
-                            res.isSucceeded() ? ("已为 " + pkg + " 设置 " + selectedScalePct + "% 渲染缩放")
-                                    : ("需要 Shizuku 或 Root 授权：" + res.getDetail()),
-                            Toast.LENGTH_LONG).show());
-                } else {
-                    ResolutionRequest req = ResolutionRequest.builder()
-                            .displayId(Display.DEFAULT_DISPLAY)
-                            .scaleRatio(ratio)
-                            .preserveAspectRatio(true)
-                            .allowGlobalWmFallback(true)
-                            .build();
-                    ResolutionEngine.ResolutionApplyResult res =
-                            rt.getResolutionEngine().apply(req, Build.VERSION.SDK_INT);
-                    handler.post(() -> {
-                        if (!res.isSucceeded()) {
-                            Toast.makeText(this, "需要 Shizuku 或 Root 授权才能缩放全局分辨率", Toast.LENGTH_LONG).show();
-                            return;
-                        }
-                        WmConfirmSession session = res.getConfirmSession();
-                        if (session != null) {
-                            show15SecondWmConfirmDialog(session, res.getPlan());
-                        } else {
-                            Toast.makeText(this, "已应用分辨率缩放", Toast.LENGTH_SHORT).show();
-                        }
-                    });
-                }
-            } catch (IllegalArgumentException e) {
-                handler.post(() -> Toast.makeText(this, "参数无效：" + e.getMessage(), Toast.LENGTH_LONG).show());
-            }
-        });
-    }
-
-    private void resetSimpleResolutionScale() {
-        final String pkg = etGamePackage != null ? etGamePackage.getText().toString().trim() : "";
-        selectedScalePct = 100;
-        updateScalePreview();
-        bgExec.execute(() -> {
-            ResolutionEngine re = PlatformRuntime.getInstance(this).getResolutionEngine();
-            if (!pkg.isEmpty()) {
-                try {
-                    ExecResult res = re.resetAppResolution(pkg);
-                    handler.post(() -> Toast.makeText(this,
-                            res.isOk() ? "已恢复 " + pkg + " 原生分辨率" : "恢复失败：" + res.getError(),
-                            Toast.LENGTH_SHORT).show());
-                    return;
-                } catch (IllegalArgumentException ignored) {}
-            }
-            RecoveryReport rep = re.restoreDisplayResolution(
-                    Display.DEFAULT_DISPLAY, RecoveryTrigger.USER_ONE_TAP_RESTORE);
-            handler.post(() -> Toast.makeText(this,
-                    rep.getRestoredCount() > 0 ? "已恢复原生分辨率" : "当前已是原生分辨率",
-                    Toast.LENGTH_SHORT).show());
-        });
-    }
-
-    private void show15SecondWmConfirmDialog(WmConfirmSession session, ResolutionPlan plan) {
-        dismissWmDialogQuietly();
-        activeWmSession = session;
-        String dimInfo = plan != null
-                ? (plan.getTargetWidth() + " × " + plan.getTargetHeight())
-                : "分辨率已调整";
-
-        AlertDialog.Builder builder = new AlertDialog.Builder(this)
-                .setTitle("保留当前缩放分辨率？")
-                .setMessage("已调整为 " + dimInfo + "。\n\n请在 15 秒内点击「保留」，若显示异常或未操作将自动恢复原分辨率。")
-                .setCancelable(false)
-                .setPositiveButton("保留", (d, w) -> {
-                    session.confirm();
-                    dismissWmDialogQuietly();
-                    Toast.makeText(this, "已保留当前分辨率", Toast.LENGTH_SHORT).show();
-                })
-                .setNegativeButton("立即恢复", (d, w) -> bgExec.execute(() -> {
-                    session.cancelAndRestore();
-                    handler.post(() -> {
-                        dismissWmDialogQuietly();
-                        selectedScalePct = 100;
-                        updateScalePreview();
-                        Toast.makeText(this, "已恢复原生分辨率", Toast.LENGTH_SHORT).show();
-                    });
-                }));
-
-        activeWmDialog = builder.create();
-        activeWmDialog.show();
-
-        session.addListener(new WmConfirmSession.CountdownListener() {
-            @Override
-            public void onTick(long remainingMs) {
-                long sec = Math.max(0L, (remainingMs + 999L) / 1000L);
-                handler.post(() -> {
-                    if (activeWmDialog != null && activeWmDialog.isShowing()) {
-                        activeWmDialog.setMessage("已调整为 " + dimInfo
-                                + "\n\n剩余确认时间：" + sec + " 秒（超时自动恢复）");
-                    }
-                });
-            }
-
-            @Override
-            public void onStateChanged(
-                    WmConfirmSession.State previous,
-                    WmConfirmSession.State next,
-                    RecoveryReport recoveryReport) {
-                if (next == WmConfirmSession.State.TIMED_OUT_RESTORED) {
-                    handler.post(() -> {
-                        dismissWmDialogQuietly();
-                        selectedScalePct = 100;
-                        updateScalePreview();
-                        Toast.makeText(MainActivity.this, "超时未确认，已自动恢复原生分辨率", Toast.LENGTH_LONG).show();
-                    });
-                }
-            }
-        });
-    }
-
-    private void dismissWmDialogQuietly() {
-        if (activeWmDialog != null) {
-            try {
-                if (activeWmDialog.isShowing()) activeWmDialog.dismiss();
-            } catch (Throwable ignored) {}
-            activeWmDialog = null;
-        }
-        activeWmSession = null;
-    }
-
-    private static String shortSrAlgName(SrAlgorithm alg) {
-        if (alg == SrAlgorithm.AMD_CAS) return "CAS 锐化";
-        if (alg == SrAlgorithm.ANIME4K) return "Anime4K";
-        return "FSR 1.0";
-    }
-
-    private static String shortSrPresetName(SrQualityPreset qp) {
-        if (qp == SrQualityPreset.BALANCED) return "均衡";
-        if (qp == SrQualityPreset.PERFORMANCE) return "性能";
-        return "画质";
-    }
-
-    private static String plainSrAlgDesc(SrAlgorithm alg) {
-        if (alg == SrAlgorithm.AMD_CAS) {
-            return "轻量自适应锐化，几乎不增加 GPU 负担，适合高帧率游戏。";
-        }
-        if (alg == SrAlgorithm.ANIME4K) {
-            return "针对二次元画风与线条边缘优化，清晰还原动漫与手绘画面。";
-        }
-        return "AMD FSR 1.0 空间重建（EASU + RCAS），在降低渲染负载的同时保持清晰边缘。";
-    }
-
-    // =========================================================================
-    // Tab 2 Actions: Beginner Free / Shizuku / Persistent Root & Restore
+    // Tab 2 Actions: Auth & Restore
     // =========================================================================
 
     private void updateAuthSectionStatus() {
@@ -2150,13 +2226,13 @@ public class MainActivity extends Activity {
         }
         if (tvAuthModeBanner != null) {
             if (rootOk) {
-                tvAuthModeBanner.setText("当前授权：Root 常态化已就绪（UID 0）\n全机型高刷、静止防掉帧、真实前台 FPS 与分辨率缩放已解锁。");
+                tvAuthModeBanner.setText("当前授权：Root 常态化已就绪（UID 0）\n全机型高刷、静止防掉帧与实时前台 FPS 曲线监测均已解锁。");
                 tvAuthModeBanner.setTextColor(colorGreen);
                 tvAuthModeBanner.setBackground(roundBg(colorGreenSoft, 12, 0f, 0));
             } else if (shizukuOk) {
                 tvAuthModeBanner.setText("当前授权：Shizuku 常态化已就绪"
                         + (secureOk ? "（已具备持久权限）" : "")
-                        + "\n静止防掉帧、真实前台 FPS 悬浮窗与分辨率缩放均已解锁。");
+                        + "\n静止防掉帧与实时前台 FPS 曲线监测均已解锁。");
                 tvAuthModeBanner.setTextColor(colorInfoText);
                 tvAuthModeBanner.setBackground(roundBg(colorInfoBg, 12, 0f, 0));
             } else if (rootOptIn) {
@@ -2164,7 +2240,7 @@ public class MainActivity extends Activity {
                 tvAuthModeBanner.setTextColor(colorAmberText);
                 tvAuthModeBanner.setBackground(roundBg(colorAmberBg, 12, 0f, 0));
             } else {
-                tvAuthModeBanner.setText("当前授权：基础免权模式（小白开箱即用）\n支持免权锁定刷新率；如需静止防掉帧、真实 FPS 浮窗或分辨率缩放，开启下方 Shizuku 或 Root 即可。");
+                tvAuthModeBanner.setText("当前授权：基础免权模式（小白开箱即用）\n支持免权锁定刷新率；如需静止防掉帧或实时前台 FPS 曲线，开启下方 Shizuku 或 Root 即可。");
                 tvAuthModeBanner.setTextColor(colorInfoText);
                 tvAuthModeBanner.setBackground(roundBg(colorInfoBg, 12, 0f, 0));
             }
@@ -2175,7 +2251,7 @@ public class MainActivity extends Activity {
         if (enable) {
             new AlertDialog.Builder(this)
                     .setTitle("开启 Root 常态化授权？")
-                    .setMessage("开启后将通过 su 通道执行刷新率防掉帧、真实 FPS 监控与分辨率缩放，并记住您的选择，重启后自动保持。\n\n普通用户使用默认免权或 Shizuku 即可，确认开启 Root 吗？")
+                    .setMessage("开启后将通过 su 通道执行刷新率防掉帧与实时 FPS 曲线监测，并记住您的选择，重启后自动保持。\n\n普通用户使用默认免权或 Shizuku 即可，确认开启 Root 吗？")
                     .setPositiveButton("确认开启", (d, w) -> {
                         Prefs.setRootAuthEnabled(this, true);
                         bgExec.execute(() -> {
@@ -2239,16 +2315,16 @@ public class MainActivity extends Activity {
     private void confirmOneTapRestore() {
         new AlertDialog.Builder(this)
                 .setTitle("恢复全部默认设置？")
-                .setMessage("将切回系统自动刷新率、关闭帧率悬浮窗与超分，并恢复原生分辨率。")
+                .setMessage("将关闭帧率悬浮窗与后台录制，并切回系统自动刷新率。")
                 .setPositiveButton("恢复默认", (d, w) -> {
-                    PlatformRuntime.SafetyActionReport rep =
-                            PlatformRuntime.getInstance(this).restoreAllDefaults(this);
-                    selectedScalePct = 100;
-                    updateScalePreview();
+                    FpsOverlayService.stopEverything(this);
+                    PlatformRuntime.getInstance(this).restoreAllDefaults(this);
                     syncControlsFromPrefs();
-                    updateEnhanceSectionStatus();
                     updateAuthSectionStatus();
                     updateLiveDisplayReadout();
+                    if (activeTab == TAB_MONITOR) {
+                        refreshMonitorTabFull();
+                    }
                     Toast.makeText(this, "已恢复系统默认状态", Toast.LENGTH_SHORT).show();
                 })
                 .setNegativeButton("取消", null)
@@ -2398,7 +2474,6 @@ public class MainActivity extends Activity {
         ivArrow.setLayoutParams(new LinearLayout.LayoutParams(dp(16), dp(16)));
         row.addView(ivArrow);
         row.setTag(tvHint);
-
         return row;
     }
 
@@ -2929,9 +3004,7 @@ public class MainActivity extends Activity {
             }
             tvDisplaySummary.setText(screenSummary + extra);
         }
-        if (activeTab == TAB_ENHANCE) {
-            updateEnhanceSectionStatus();
-        } else if (activeTab == TAB_SETTINGS) {
+        if (activeTab == TAB_SETTINGS) {
             updateAuthSectionStatus();
         }
     }

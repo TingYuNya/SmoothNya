@@ -237,9 +237,6 @@ public class DeviceCompatActivity extends Activity {
             tempText += " · " + TelemetrySnapshot.formatThermalStatus(tel.getAndroidThermalStatus());
         }
         HyperUiKit.addKeyValueRow(this, palette, gfxCard, "温度与热状态", tempText);
-        gfxCard.addView(HyperUiKit.createHairlineDivider(this, palette, 0));
-        HyperUiKit.addKeyValueRow(this, palette, gfxCard, "超分渲染引擎",
-                NativeGfxBridge.isNativeLoaded() ? "已就绪 (Native)" : "软件回退");
         contentContainer.addView(gfxCard, HyperUiKit.cardMargin(this, 0, 14));
 
         // Card 3: One-Tap Diagnostic Copy

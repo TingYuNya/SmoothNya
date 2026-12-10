@@ -31,7 +31,9 @@ import com.hzlock.coloros.core.vendor.DeviceIdentity;
 import com.hzlock.coloros.core.vendor.VendorId;
 import com.hzlock.coloros.core.vendor.VendorRegistry;
 import com.hzlock.coloros.ui.DeviceCompatActivity;
+import com.hzlock.coloros.ui.FpsChartView;
 import com.hzlock.coloros.ui.FpsOverlayService;
+import com.hzlock.coloros.ui.FpsSessionStore;
 import com.hzlock.coloros.ui.HyperUiKit;
 import com.hzlock.coloros.ui.MediaProjectionCaptureService;
 import com.hzlock.coloros.ui.PlatformRuntime;
@@ -348,6 +350,8 @@ public class PlatformIntegrationTest {
                 HyperUiKit.class,
                 DeviceCompatActivity.class,
                 FpsOverlayService.class,
+                FpsChartView.class,
+                FpsSessionStore.class,
                 MediaProjectionCaptureService.class
         };
         for (Class<?> cls : platformClasses) {
@@ -384,10 +388,64 @@ public class PlatformIntegrationTest {
         assertEquals(120f, s60.panelHz, 0.5f);
         assertEquals(60f, s60.fps, 1.5f);
 
-        // Static screen (>1.25s since last frame) -> honestly reports 0 FPS (静止)
+        // Idle screen (>520ms since last frame) -> rapidly drops to numeric 0 FPS (no 1s+ ghost latency)
         FpsOverlayService.LatencySample sIdle = FpsOverlayService.parseSurfaceFlingerLatency(
-                sb.toString(), nowNs + 2_000_000_000L, 120f);
+                sb.toString(), nowNs + 600_000_000L, 120f);
         assertTrue(sIdle.validHeader);
         assertEquals(0f, sIdle.fps, 0.01f);
+
+        // Two sparse UI frames 8.33ms apart in an otherwise idle 500ms window -> ~4 FPS (NEVER fake 120 FPS!)
+        long sparseBase = 200_000_000_000L;
+        String sparseRaw = "8333333\n"
+                + (sparseBase - 4_000_000L) + "\t" + sparseBase + "\t" + sparseBase + "\n"
+                + (sparseBase + 4_333_333L) + "\t" + (sparseBase + 8_333_333L) + "\t" + (sparseBase + 8_333_333L) + "\n";
+        FpsOverlayService.LatencySample sSparse = FpsOverlayService.parseSurfaceFlingerLatency(
+                sparseRaw, sparseBase + 50_000_000L, 120f);
+        assertTrue(sSparse.validHeader);
+        assertEquals(4f, sSparse.fps, 0.5f);
+    }
+
+    @Test
+    public void fpsSessionStoreComputesStatsPersistsAndExportsCsv() throws Exception {
+        File dir = tempFolder.newFolder("fps_sessions_test");
+        long t0 = 1_700_000_000_000L;
+        java.util.ArrayList<FpsSessionStore.Sample> samples = new java.util.ArrayList<>();
+        for (int i = 0; i < 100; i++) {
+            float fps = (i == 50) ? 42.0f : 119.0f; // 1 drop to 42 FPS -> 1% Low should reflect ~42 FPS
+            samples.add(new FpsSessionStore.Sample(
+                    t0 + i * 280L,
+                    "com.miHoYo.Yuanshen",
+                    120.0f,
+                    fps,
+                    38.0f + (i * 0.02f)));
+        }
+
+        FpsSessionStore.SessionRecord saved =
+                FpsSessionStore.saveSessionToDir(dir, "OPPO Find N6", samples);
+        assertNotNull(saved);
+        assertEquals(100, saved.stats.sampleCount);
+        assertTrue(saved.stats.hasRealAppFps);
+        assertEquals("com.miHoYo.Yuanshen", saved.stats.dominantPackage);
+        assertEquals(42.0f, saved.stats.minFps, 0.1f);
+        assertEquals(42.0f, saved.stats.onePercentLowFps, 0.5f);
+        assertEquals(118.23f, saved.stats.avgFps, 0.2f);
+        assertTrue(saved.stats.peakTempC >= 39.9f);
+
+        String csv = FpsSessionStore.formatCsv(saved);
+        assertTrue(csv.contains("# smoothnya_fps_v1"));
+        assertTrue(csv.contains("timestamp_ms,elapsed_s,package,display_hz,fps,frame_time_ms,battery_temp_c"));
+        assertTrue(csv.contains("com.miHoYo.Yuanshen"));
+
+        List<FpsSessionStore.SessionRecord> loaded = FpsSessionStore.loadAllSessionsFromDir(dir);
+        assertEquals(1, loaded.size());
+        assertEquals(100, loaded.get(0).samples.size());
+        assertEquals(42.0f, loaded.get(0).stats.onePercentLowFps, 0.5f);
+
+        String summary = FpsSessionStore.formatShareableSummary(loaded.get(0));
+        assertTrue(summary.contains("OPPO Find N6"));
+        assertTrue(summary.contains("1% Low"));
+
+        assertTrue(FpsSessionStore.deleteSessionFromDir(dir, saved.id));
+        assertTrue(FpsSessionStore.loadAllSessionsFromDir(dir).isEmpty());
     }
 }

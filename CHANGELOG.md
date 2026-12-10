@@ -43,11 +43,11 @@
   - 新增 `ncnn_upscaler.cpp` 与 `NativeNeuralSrBridge`：支持 `FSRCNN-2x` / `ESPCN-2x` / `FSRCNNX-2x`（BT.709 亮度通道 + Catmull-Rom 色度重建），支持可选 `-DSMOOTHNYA_NCNN_DIR` 接入 BSD-3-Clause Tencent `ncnn` Vulkan FP16 与零外部依赖 C++17 回退运行时，启用前强制 `benchmarkModelMs()` 耗时与 NaN/Inf 数值完整性门控。
   - 新增 `optical_flow_fg.cpp`、`NativeFrameGenBridge` 与 `com.hzlock.coloros.core.framegen`：100% 原创 clean-room GPL-3.0 3 级高斯金字塔 + 双向 SAD/Lucas-Kanade 亚像素光流 + 前后一致性遮挡掩膜 + 256-bin 直方图切镜旁路 + 8x8 FNV-1a 重复帧过滤 + 前向 Splatting 运动补偿合成 + Mali subgroup-16 安全计算着色器描述符 + 5 指标真实帧率分离（`sourceFps` / `captureFps` / `generatedFps` / `presentedFps` / `displayHz`）+ 延迟/抖动/光流失败/温控自动熔断；与刷新率及超分模块完全解耦隔离，明确禁止简单线性混合冒充插帧。
   - 新增技术文档 [`FRAME_GENERATION.md`](FRAME_GENERATION.md)。
-- **极简 3 标签悬浮药囊界面、折叠屏排版打磨与 SurfaceFlinger 真实帧率浮窗**：
-  - 主界面重构为 3 标签底部悬浮药囊导航栏（`刷新率` / `增强` / `设置`），大幅精简晦涩开发者术语与冗余调试页（移除 8 级权限手动排序、无线 ADB 表单、16 项遥测表与实验性插帧界面入口，底层能力引擎继续在后台安全护航）。
+- **纯粹聚焦「刷新率 · 监控 · 设置」3 标签弹性悬浮药囊、折叠屏画廊排版与实时 FPS 曲线录制导出**：
+  - 从界面彻底移除「外部录屏超分」与「全局分辨率缩放」等低频复杂入口，聚焦高频核心体验：3 标签底部悬浮药囊（`刷新率` / `监控` / `设置`），`刷新率` 图标统一采用控制中心磁贴同款猫耳耳机 `Hz` 徽标，并为药囊指示滑块加入弹性过冲滑动、微拉伸、图标弹跳、颜色渐变与方向性切页动效。
   - 针对折叠屏展开态（如 OPPO Find N6 `2248x2480`）优化为 600dp 居中画廊排版、横向通栏状态卡与四列刷新率档位行，消除旧版双栏留白与顶边不齐问题。
-  - 「设置」页精简为「基础免权（小白开箱即用） / Shizuku 常态化授权 / Root 常态化授权（默认关闭，持久化记忆）」三档，配合一键写入持久权限、快捷磁贴、一键恢复默认与精简版「设备信息与反馈」页。
-  - 升级 `FpsOverlayService` 实时帧率悬浮窗：通过 `DisplayManager.DisplayListener` + `Display.getRefreshRate()` 即时响应刷新率变化；在授权 Shizuku / Root 时通过后台 `dumpsys SurfaceFlinger --latency` 硬件呈现时间戳计算前台应用/游戏真实 FPS（兼容 Android 17 `VRI-` 与 `SurfaceView(BLAST)` 图层），静态画面如实显示「静止」。
+  - 新增「帧率监控」主标签页（`FpsChartView` + `FpsSessionStore`）并大幅提速 `FpsOverlayService` 至 `280 ms` 实时采样 + `500 ms` 稀疏帧安全滑窗（始终显示实时数字如 `120 FPS` / `0 FPS`，不再显示「静止」或误报稀疏帧）；支持悬浮窗开关实时 FPS 波形曲线、电池温度显示、后台对局帧率录制（自动统计平均帧 / 1% Low / 最低帧 / 峰值温度）、应用内历史曲线回放、一键导出 UTF-8 BOM CSV 至 `Download/SmoothNya/` 及复制战报。
+  - 「设置」页精简为「基础免权（小白开箱即用） / Shizuku 常态化授权 / Root 常态化授权（默认关闭，持久化记忆）」三档，配合一键写入持久权限、快捷磁贴、一键恢复默认与极简版「设备信息与反馈」页。
 - **M10 — 完整兼容矩阵、更新日志与 CI 自动化升级**：
   - 新增 [`COMPATIBILITY.md`](COMPATIBILITY.md) 与 [`CHANGELOG.md`](CHANGELOG.md)。
   - 全面更新 [`README.md`](README.md) 与 [`.github/workflows/build.yml`](.github/workflows/build.yml)。

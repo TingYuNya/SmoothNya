@@ -38,6 +38,8 @@ public final class Prefs {
     private static final String KEY_DIRTY_SHIZUKU_SIM = "dirty_shizuku_sim";
     private static final String KEY_DIRTY_SYS_SETTINGS = "dirty_sys_settings";
     private static final String KEY_ROOT_AUTH_ENABLED = "root_auth_enabled";
+    private static final String KEY_HUD_SHOW_CURVE = "hud_show_curve";
+    private static final String KEY_HUD_SHOW_TEMP = "hud_show_temp";
 
     private Prefs() {}
 
@@ -169,6 +171,26 @@ public final class Prefs {
     public static void setRootAuthEnabled(Context ctx, boolean enabled) {
         if (ctx == null) return;
         sp(ctx).edit().putBoolean(KEY_ROOT_AUTH_ENABLED, enabled).apply();
+    }
+
+    public static boolean isHudShowCurve(Context ctx) {
+        if (ctx == null) return true;
+        return sp(ctx).getBoolean(KEY_HUD_SHOW_CURVE, true);
+    }
+
+    public static void setHudShowCurve(Context ctx, boolean show) {
+        if (ctx == null) return;
+        sp(ctx).edit().putBoolean(KEY_HUD_SHOW_CURVE, show).apply();
+    }
+
+    public static boolean isHudShowTemp(Context ctx) {
+        if (ctx == null) return true;
+        return sp(ctx).getBoolean(KEY_HUD_SHOW_TEMP, true);
+    }
+
+    public static void setHudShowTemp(Context ctx, boolean show) {
+        if (ctx == null) return;
+        sp(ctx).edit().putBoolean(KEY_HUD_SHOW_TEMP, show).apply();
     }
 
     public static void clearAllDirtyFlags(Context ctx) {
