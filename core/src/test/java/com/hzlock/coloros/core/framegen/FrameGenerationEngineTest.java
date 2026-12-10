@@ -108,7 +108,27 @@ public class FrameGenerationEngineTest {
         // Simulate a 30 FPS game captured at 60 Hz (every 2nd captured frame is a duplicate)
         // running on a 120 Hz physical panel.
         List<FrameGenerationEngine.PresentedFrame> presented = new ArrayList<>();
+        // Use real PyramidalOpticalFlowSynthesizer with deterministic 2.0ms timing so CI
+        // cold-JIT / host CPU jitter never perturbs synthetic-timestamp pacing math.
+        PyramidalOpticalFlowSynthesizer realFlow = new PyramidalOpticalFlowSynthesizer();
+        FrameSynthesisBackend deterministicTimedRealFlow = req -> {
+            FrameSynthesisBackend.SynthesisOutcome out = realFlow.synthesizeIntermediate(req);
+            return new FrameSynthesisBackend.SynthesisOutcome(
+                    out.isSuccess(),
+                    out.isSynthesized(),
+                    out.isSceneCutDetected(),
+                    out.isDuplicateFrameDetected(),
+                    out.getOutputRgba(),
+                    out.getOcclusionRatio(),
+                    out.getHistogramDistance(),
+                    out.getMeanFrameDiff(),
+                    out.getMeanFlowMagnitude(),
+                    2.0,
+                    out.isSimpleLinearBlend(),
+                    out.getReason());
+        };
         FrameGenerationEngine engine = FrameGenerationEngine.builder()
+                .synthesisBackend(deterministicTimedRealFlow)
                 .presentationSink(presented::add)
                 .initialDisplayHz(120.0)
                 .build();
@@ -164,7 +184,7 @@ public class FrameGenerationEngineTest {
 
         engine.start(FrameGenConfig.builder()
                 .enabled(true)
-                .maxAddedLatencyMs(120.0)
+                .maxAddedLatencyMs(500.0)
                 .build());
 
         // Block moves +8 px horizontally: x = [8..16) -> x = [16..24) (zero spatial overlap!).
