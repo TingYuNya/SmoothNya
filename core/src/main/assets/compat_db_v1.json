@@ -1,0 +1,693 @@
+{
+  "schemaVersion": 1,
+  "databaseVersion": "2026.12.10-v1",
+  "generatedAt": "2026-12-10T00:00:00Z",
+  "description": "SmoothNya signed data-only compatibility baseline. Every record separates real-device verified facts from theoretical or unsupported paths.",
+  "entries": [
+    {
+      "id": "oppo_find_n6_plp120_cos17",
+      "vendor": "OPPO",
+      "model": "PLP120",
+      "rom": "ColorOS 17.0.1",
+      "minApi": 37,
+      "maxApi": 37,
+      "firmwareFingerprint": "",
+      "displayCapabilities": {
+        "ltpo": true,
+        "vrr": true,
+        "arr": true,
+        "foldable": true,
+        "supportedRatesHz": [60, 90, 120],
+        "notes": "Real-device verified on OPPO Find N6 Satellite Edition (PLP120, ColorOS 17.0.1, API 37) across inner and outer foldable panels."
+      },
+      "verifiedRefreshInterfaces": [
+        "oplusscreenmode:ps140_null",
+        "oplusscreenmode:ps140_token",
+        "oplusscreenmode:norm70_null",
+        "oplus_vrr_service:adfr3_shizuku"
+      ],
+      "verifiedResolutionInterfaces": [
+        "cmd_game_set_api34plus",
+        "window_manager_forced_size_with_countdown"
+      ],
+      "binderDescriptor": "com.oplus.screenmode.IOplusScreenMode",
+      "transactionIds": {
+        "codes": {
+          "requestRefreshRate": 4,
+          "enterPSOnRate": 11,
+          "requestRefreshRateWithToken": 13,
+          "enterPSOnRateWithToken": 16,
+          "keepHighRefreshRate": 18,
+          "requestMemcRate": 21,
+          "requestNearFlashWithToken": 31
+        },
+        "pendingReverify": true,
+        "notes": "Hardcoded ColorOS 12-17 fallback transaction codes are preserved for compatibility but marked pendingReverify=true; live reflection against IOplusScreenMode$Stub and real Display.Mode read-back are required on every OTA."
+      },
+      "applicableBackends": [
+        "normal_sdk",
+        "write_settings",
+        "secure_settings",
+        "shizuku",
+        "wireless_adb"
+      ],
+      "graphicsApis": [
+        "vulkan_1.3",
+        "gles_3.2"
+      ],
+      "gpuDriverLimits": [
+        "Verify physical active display mode independently on inner vs outer foldable panel switches.",
+        "Avoid assuming 144Hz or 165Hz modes exist on Find N6 panel."
+      ],
+      "knownIssues": [
+        "norm70_null:ok Binder return status alone does NOT prove a global refresh-rate lock; independent physical Display.Mode read-back verification is mandatory.",
+        "Token-bound fallback paths release locks on process kill via DeathRecipient unless app stays alive in background.",
+        "ADFR 3.0 hardware 1Hz prevention requires optional Shizuku authorization for adfr_factory_mode and must be restored on Auto or Power Saver."
+      ],
+      "fallbackPaths": [
+        "oplusscreenmode:ps140_null",
+        "oplusscreenmode:ps140_token",
+        "oplusscreenmode:nearflash150",
+        "oplusscreenmode:norm70_null",
+        "oplusscreenmode:memc70",
+        "oplusscreenmode:fod130",
+        "shizuku:oplus_sim",
+        "settings_system:min_peak_refresh_rate"
+      ],
+      "verifiedDate": "2026-12-09",
+      "testSource": "author_real_device_oppo_find_n6_plp120",
+      "successRecords": 1,
+      "failureRecords": 0,
+      "status": "VERIFIED"
+    },
+    {
+      "id": "oppo_find_x8_ultra_cos161",
+      "vendor": "OPPO",
+      "model": "Find X8 Ultra",
+      "rom": "ColorOS 16.1",
+      "minApi": 36,
+      "maxApi": 36,
+      "firmwareFingerprint": "",
+      "displayCapabilities": {
+        "ltpo": true,
+        "vrr": true,
+        "arr": true,
+        "foldable": false,
+        "supportedRatesHz": [60, 90, 120],
+        "notes": "Community feedback on ColorOS 16.1 (API 36); requires real-device re-verification of v1.4.3+ escalation and UID-2000 Shizuku paths."
+      },
+      "verifiedRefreshInterfaces": [],
+      "verifiedResolutionInterfaces": [],
+      "binderDescriptor": "com.oplus.screenmode.IOplusScreenMode",
+      "transactionIds": {
+        "codes": {
+          "requestRefreshRate": 4,
+          "enterPSOnRate": 11,
+          "requestRefreshRateWithToken": 13,
+          "enterPSOnRateWithToken": 16,
+          "keepHighRefreshRate": 18,
+          "requestMemcRate": 21,
+          "requestNearFlashWithToken": 31
+        },
+        "pendingReverify": true,
+        "notes": "Pending real-device verification on ColorOS 16 / 16.1 firmware."
+      },
+      "applicableBackends": [
+        "normal_sdk",
+        "secure_settings",
+        "shizuku",
+        "wireless_adb"
+      ],
+      "graphicsApis": [
+        "vulkan_1.3",
+        "gles_3.2"
+      ],
+      "gpuDriverLimits": [
+        "ColorOS 16 rejects cmd display set-user-preferred-display-mode under UID 2000 with SecurityException."
+      ],
+      "knownIssues": [
+        "In v1.4.2, OPPO Find X8 Ultra on ColorOS 16.1 remained at 60Hz under ps140_null despite zero Binder errors.",
+        "v1.4.3+ multi-path escalation (ps140_token, nearflash150, memc70, fod130) and ColorOS 16 UID-2000 Settings.System peak_refresh_rate=1 path are pending real-device verification.",
+        "norm70_null:ok must never be accepted without physical Display.Mode read-back."
+      ],
+      "fallbackPaths": [
+        "oplusscreenmode:ps140_token",
+        "oplusscreenmode:nearflash150",
+        "oplusscreenmode:memc70",
+        "oplusscreenmode:fod130",
+        "shizuku:coloros16_peak_refresh_rate_1",
+        "settings_system:min_peak_refresh_rate"
+      ],
+      "verifiedDate": "",
+      "testSource": "community_issue_report_find_x8_ultra_v142",
+      "successRecords": 0,
+      "failureRecords": 1,
+      "status": "PARTIAL"
+    },
+    {
+      "id": "oplus_coloros_12_15_generic",
+      "vendor": "OPPO",
+      "model": "*",
+      "rom": "ColorOS 12-15",
+      "minApi": 31,
+      "maxApi": 35,
+      "firmwareFingerprint": "",
+      "displayCapabilities": {
+        "ltpo": false,
+        "vrr": true,
+        "arr": false,
+        "foldable": false,
+        "supportedRatesHz": [60, 90, 120],
+        "notes": "Theoretical Oplus unified display framework baseline for ColorOS 12 through 15; hardware modes and LTPO support are probed dynamically at runtime."
+      },
+      "verifiedRefreshInterfaces": [],
+      "verifiedResolutionInterfaces": [],
+      "binderDescriptor": "com.oplus.screenmode.IOplusScreenMode",
+      "transactionIds": {
+        "codes": {
+          "requestRefreshRate": 4,
+          "requestRefreshRateWithToken": 13,
+          "enterPSOnRateWithToken": 16,
+          "keepHighRefreshRate": 18,
+          "requestMemcRate": 21,
+          "requestNearFlashWithToken": 31
+        },
+        "pendingReverify": true,
+        "notes": "Theoretical baseline derived from Oplus framework interface analysis; requires runtime reflection and physical Display.Mode verification."
+      },
+      "applicableBackends": [
+        "normal_sdk",
+        "write_settings",
+        "secure_settings",
+        "shizuku",
+        "wireless_adb"
+      ],
+      "graphicsApis": [
+        "vulkan_1.1",
+        "gles_3.2"
+      ],
+      "gpuDriverLimits": [
+        "External 60Hz display or casting may activate PRIORITY_LOWRATE_DISPLAY (110) overriding 70-level votes."
+      ],
+      "knownIssues": [
+        "Not author real-device verified across individual ColorOS 12-15 models.",
+        "ADFR 2.0/3.0 anti-1Hz controls apply only when oplus_vrr_service is present on LTPO OLED hardware."
+      ],
+      "fallbackPaths": [
+        "oplusscreenmode:ps140_null",
+        "oplusscreenmode:ps140_token",
+        "oplusscreenmode:norm70_null",
+        "shizuku:oplus_sim",
+        "settings_system:min_peak_refresh_rate"
+      ],
+      "verifiedDate": "",
+      "testSource": "theoretical_oplus_framework_analysis",
+      "successRecords": 0,
+      "failureRecords": 0,
+      "status": "THEORETICAL"
+    },
+    {
+      "id": "oneplus_oxygenos_12_15_generic",
+      "vendor": "OnePlus",
+      "model": "*",
+      "rom": "OxygenOS 12-15",
+      "minApi": 31,
+      "maxApi": 35,
+      "firmwareFingerprint": "",
+      "displayCapabilities": {
+        "ltpo": false,
+        "vrr": true,
+        "arr": false,
+        "foldable": false,
+        "supportedRatesHz": [60, 90, 120],
+        "notes": "Theoretical post-merge Oplus framework baseline for OxygenOS 12-15."
+      },
+      "verifiedRefreshInterfaces": [],
+      "verifiedResolutionInterfaces": [],
+      "binderDescriptor": "com.oplus.screenmode.IOplusScreenMode",
+      "transactionIds": {
+        "codes": {
+          "requestRefreshRate": 4,
+          "requestRefreshRateWithToken": 13,
+          "enterPSOnRateWithToken": 16,
+          "keepHighRefreshRate": 18,
+          "requestMemcRate": 21,
+          "requestNearFlashWithToken": 31
+        },
+        "pendingReverify": true,
+        "notes": "Post-merge OxygenOS shares Oplus display scheduling architecture; requires live descriptor and mode verification."
+      },
+      "applicableBackends": [
+        "normal_sdk",
+        "write_settings",
+        "secure_settings",
+        "shizuku",
+        "wireless_adb"
+      ],
+      "graphicsApis": [
+        "vulkan_1.1",
+        "gles_3.2"
+      ],
+      "gpuDriverLimits": [
+        "Some OnePlus LTPO builds enforce aggressive idle drops unless oplus_vrr_service controls are engaged."
+      ],
+      "knownIssues": [
+        "Theoretical only; not real-device verified by SmoothNya author."
+      ],
+      "fallbackPaths": [
+        "oplusscreenmode:ps140_null",
+        "oplusscreenmode:ps140_token",
+        "oplusscreenmode:norm70_null",
+        "settings_system:min_peak_refresh_rate"
+      ],
+      "verifiedDate": "",
+      "testSource": "theoretical_oplus_framework_analysis",
+      "successRecords": 0,
+      "failureRecords": 0,
+      "status": "THEORETICAL"
+    },
+    {
+      "id": "realme_ui_3_6_generic",
+      "vendor": "realme",
+      "model": "*",
+      "rom": "realme UI 3-6",
+      "minApi": 31,
+      "maxApi": 35,
+      "firmwareFingerprint": "",
+      "displayCapabilities": {
+        "ltpo": false,
+        "vrr": true,
+        "arr": false,
+        "foldable": false,
+        "supportedRatesHz": [60, 90, 120],
+        "notes": "Theoretical full realme UI 3-6 Oplus framework baseline (excludes stripped Go/S/T/R Edition builds)."
+      },
+      "verifiedRefreshInterfaces": [],
+      "verifiedResolutionInterfaces": [],
+      "binderDescriptor": "com.oplus.screenmode.IOplusScreenMode",
+      "transactionIds": {
+        "codes": {
+          "requestRefreshRate": 4,
+          "requestRefreshRateWithToken": 13,
+          "enterPSOnRateWithToken": 16,
+          "keepHighRefreshRate": 18,
+          "requestMemcRate": 21,
+          "requestNearFlashWithToken": 31
+        },
+        "pendingReverify": true,
+        "notes": "Requires runtime verification that oplusscreenmode is present (absent on Go/S/T/R Edition)."
+      },
+      "applicableBackends": [
+        "normal_sdk",
+        "write_settings",
+        "secure_settings",
+        "shizuku",
+        "wireless_adb"
+      ],
+      "graphicsApis": [
+        "vulkan_1.1",
+        "gles_3.2"
+      ],
+      "gpuDriverLimits": [
+        "144Hz panels may cap to 120Hz under single-pulse DC dimming or non-whitelisted apps."
+      ],
+      "knownIssues": [
+        "Theoretical only; not real-device verified by SmoothNya author."
+      ],
+      "fallbackPaths": [
+        "oplusscreenmode:ps140_null",
+        "oplusscreenmode:ps140_token",
+        "settings_system:min_peak_refresh_rate"
+      ],
+      "verifiedDate": "",
+      "testSource": "theoretical_oplus_framework_analysis",
+      "successRecords": 0,
+      "failureRecords": 0,
+      "status": "THEORETICAL"
+    },
+    {
+      "id": "samsung_oneui_generic",
+      "vendor": "Samsung",
+      "model": "*",
+      "rom": "OneUI",
+      "minApi": 30,
+      "maxApi": 37,
+      "firmwareFingerprint": "",
+      "displayCapabilities": {
+        "ltpo": false,
+        "vrr": true,
+        "arr": false,
+        "foldable": false,
+        "supportedRatesHz": [60, 120],
+        "notes": "Theoretical Samsung One UI baseline backed strictly by upstream open-source research (Adaptive-Hz / onehz)."
+      },
+      "verifiedRefreshInterfaces": [
+        "settings_secure:refresh_rate_mode",
+        "display:acquireRefreshRateMinLimitToken",
+        "display:acquireRefreshRateMaxLimitToken"
+      ],
+      "verifiedResolutionInterfaces": [
+        "cmd_game_set",
+        "window_manager_forced_size_with_countdown"
+      ],
+      "binderDescriptor": "android.hardware.display.IDisplayManager",
+      "transactionIds": {
+        "codes": {},
+        "pendingReverify": false,
+        "notes": "Uses verified framework reflection against IDisplayManager (acquireRefreshRateMin/MaxLimitToken returning com.samsung.android.hardware.display.IRefreshRateToken) inside privileged UID-2000 process rather than raw transaction IDs."
+      },
+      "applicableBackends": [
+        "secure_settings",
+        "shizuku",
+        "wireless_adb"
+      ],
+      "graphicsApis": [
+        "vulkan_1.1",
+        "gles_3.2"
+      ],
+      "gpuDriverLimits": [
+        "Samsung hides certain physical modes while refresh_rate_mode=0 (Standard); mode superset must be cached per fingerprint/display/size."
+      ],
+      "knownIssues": [
+        "Settings.Secure refresh_rate_mode expects enum values 0 (Standard), 1 (Adaptive), 2 (High) — never write raw Hz numbers like 120.",
+        "Rapid switching on Samsung Keyboard window events can cause flicker if IME packages are not excluded.",
+        "Theoretical in SmoothNya; pending direct author real-device testing."
+      ],
+      "fallbackPaths": [
+        "samsung:irefreshratetoken_binder",
+        "settings_secure:refresh_rate_mode",
+        "settings_system:min_peak_refresh_rate"
+      ],
+      "verifiedDate": "",
+      "testSource": "upstream_research_adaptive_hz_and_onehz",
+      "successRecords": 0,
+      "failureRecords": 0,
+      "status": "THEORETICAL"
+    },
+    {
+      "id": "xiaomi_hyperos_generic",
+      "vendor": "Xiaomi/Redmi/POCO",
+      "model": "*",
+      "rom": "HyperOS",
+      "minApi": 31,
+      "maxApi": 37,
+      "firmwareFingerprint": "",
+      "displayCapabilities": {
+        "ltpo": false,
+        "vrr": true,
+        "arr": false,
+        "foldable": false,
+        "supportedRatesHz": [60, 90, 120, 144],
+        "notes": "Theoretical Xiaomi/Redmi/POCO HyperOS 1/2/3 baseline from upstream open-source research (Adaptive-Hz / onehz)."
+      },
+      "verifiedRefreshInterfaces": [
+        "settings_secure:user_refresh_rate",
+        "settings_secure:miui_refresh_rate"
+      ],
+      "verifiedResolutionInterfaces": [
+        "cmd_game_set",
+        "window_manager_forced_size_with_countdown"
+      ],
+      "binderDescriptor": "",
+      "transactionIds": {
+        "codes": {},
+        "pendingReverify": false,
+        "notes": "HyperOS 1 targets Settings.Secure user_refresh_rate; HyperOS 2 and 3 target Settings.Secure miui_refresh_rate, verified via physical Display.Mode transition."
+      },
+      "applicableBackends": [
+        "secure_settings",
+        "shizuku",
+        "wireless_adb"
+      ],
+      "graphicsApis": [
+        "vulkan_1.1",
+        "gles_3.2"
+      ],
+      "gpuDriverLimits": [
+        "HyperOS DisplayFeature / PowerKeeper may override Settings writes unless key effectiveness is verified against Display.getMode().getRefreshRate()."
+      ],
+      "knownIssues": [
+        "Key routing differs between HyperOS 1 (user_refresh_rate) and HyperOS 2/3 (miui_refresh_rate); both must be snapshotted before mutation.",
+        "Theoretical in SmoothNya; pending direct author real-device testing."
+      ],
+      "fallbackPaths": [
+        "hyperos:miui_refresh_rate_verified",
+        "hyperos:user_refresh_rate_verified",
+        "settings_system:min_peak_refresh_rate"
+      ],
+      "verifiedDate": "",
+      "testSource": "upstream_research_adaptive_hz_and_onehz",
+      "successRecords": 0,
+      "failureRecords": 0,
+      "status": "THEORETICAL"
+    },
+    {
+      "id": "vivo_originos_generic",
+      "vendor": "vivo/iQOO",
+      "model": "*",
+      "rom": "OriginOS",
+      "minApi": 30,
+      "maxApi": 37,
+      "firmwareFingerprint": "",
+      "displayCapabilities": {
+        "ltpo": false,
+        "vrr": true,
+        "arr": false,
+        "foldable": false,
+        "supportedRatesHz": [60, 90, 120, 144],
+        "notes": "Theoretical vivo/iQOO OriginOS baseline from upstream open-source research (GameUpscaler)."
+      },
+      "verifiedRefreshInterfaces": [
+        "settings_system:vivo_screen_refresh_rate_mode",
+        "settings_global:vivo_screen_refresh_rate_mode",
+        "rms:binder_fix_rate"
+      ],
+      "verifiedResolutionInterfaces": [
+        "window_manager_forced_size_with_countdown"
+      ],
+      "binderDescriptor": "",
+      "transactionIds": {
+        "codes": {
+          "setFixRate": 36,
+          "releaseFixRate": 24
+        },
+        "pendingReverify": true,
+        "notes": "OriginOS rms Binder transaction IDs (36 setFixRate / 24 release) are vendor-internal ABI, require ShizukuBinderWrapper, and are strictly marked pendingReverify=true."
+      },
+      "applicableBackends": [
+        "shizuku",
+        "wireless_adb",
+        "secure_settings"
+      ],
+      "graphicsApis": [
+        "vulkan_1.1",
+        "gles_3.2"
+      ],
+      "gpuDriverLimits": [
+        "OriginOS GameCube may ignore AOSP cmd game set interventions."
+      ],
+      "knownIssues": [
+        "rms Binder path requires Shizuku Binder wrapping and does not operate in plain non-Shizuku Root shell mode.",
+        "Theoretical in SmoothNya; pending direct author real-device testing."
+      ],
+      "fallbackPaths": [
+        "vivo:rms_binder_verified",
+        "settings_system:vivo_screen_refresh_rate_mode",
+        "settings_system:min_peak_refresh_rate"
+      ],
+      "verifiedDate": "",
+      "testSource": "upstream_research_gameupscaler",
+      "successRecords": 0,
+      "failureRecords": 0,
+      "status": "THEORETICAL"
+    },
+    {
+      "id": "google_pixel_aosp",
+      "vendor": "Google",
+      "model": "*",
+      "rom": "AOSP / Pixel",
+      "minApi": 28,
+      "maxApi": 37,
+      "firmwareFingerprint": "",
+      "displayCapabilities": {
+        "ltpo": false,
+        "vrr": true,
+        "arr": true,
+        "foldable": false,
+        "supportedRatesHz": [60, 90, 120],
+        "notes": "Standard AOSP DisplayModeDirector & GameManagerService baseline verified against AOSP frameworks/base."
+      },
+      "verifiedRefreshInterfaces": [
+        "settings_system:min_refresh_rate",
+        "settings_system:peak_refresh_rate",
+        "sdk:surface_set_frame_rate"
+      ],
+      "verifiedResolutionInterfaces": [
+        "cmd_game_set_api33_word_mode",
+        "cmd_game_set_api34plus_int_mode",
+        "window_manager_forced_size_with_countdown"
+      ],
+      "binderDescriptor": "android.hardware.display.IDisplayManager",
+      "transactionIds": {
+        "codes": {},
+        "pendingReverify": false,
+        "notes": "Uses public SDK, Settings.System (strictly ordered min=0 -> peak -> min with Locale.US float), and AOSP shell/Binder interfaces."
+      },
+      "applicableBackends": [
+        "normal_sdk",
+        "write_settings",
+        "secure_settings",
+        "shizuku",
+        "wireless_adb"
+      ],
+      "graphicsApis": [
+        "vulkan_1.1",
+        "gles_3.2"
+      ],
+      "gpuDriverLimits": [
+        "MediaTek/PowerVR and some OEM AOSP derivatives silently accept min/peak_refresh_rate writes without changing active Display.Mode; always verify via dumpsys display or Display.getMode()."
+      ],
+      "knownIssues": [
+        "cmd game set grammar differs between Android 13 (mandatory word --mode performance|battery) and Android 14+ (optional integer --mode 2|3) and takes effect only on next app launch.",
+        "Theoretical in SmoothNya; pending direct author real-device testing."
+      ],
+      "fallbackPaths": [
+        "settings_system:min_peak_ordered",
+        "sdk:surface_set_frame_rate"
+      ],
+      "verifiedDate": "",
+      "testSource": "aosp_frameworks_base_and_gamecore_audit",
+      "successRecords": 0,
+      "failureRecords": 0,
+      "status": "THEORETICAL"
+    },
+    {
+      "id": "harmonyos_next_native",
+      "vendor": "Huawei",
+      "model": "*",
+      "rom": "HarmonyOS NEXT",
+      "minApi": 28,
+      "maxApi": 99,
+      "firmwareFingerprint": "",
+      "displayCapabilities": {
+        "ltpo": false,
+        "vrr": false,
+        "arr": false,
+        "foldable": false,
+        "supportedRatesHz": [],
+        "notes": "HarmonyOS NEXT drops AOSP runtime, Binder IPC, Android DisplayManager, and SettingsProvider."
+      },
+      "verifiedRefreshInterfaces": [],
+      "verifiedResolutionInterfaces": [],
+      "binderDescriptor": "",
+      "transactionIds": {
+        "codes": {},
+        "pendingReverify": false,
+        "notes": "Not an Android execution environment."
+      },
+      "applicableBackends": [
+        "read_only"
+      ],
+      "graphicsApis": [],
+      "gpuDriverLimits": [
+        "No Android APK/Binder/Vulkan Android AHardwareBuffer compatibility layer."
+      ],
+      "knownIssues": [
+        "HarmonyOS NEXT is a non-Android OS without AOSP Binder, SettingsProvider, DisplayManager, or Android APK support."
+      ],
+      "fallbackPaths": [],
+      "verifiedDate": "",
+      "testSource": "platform_architecture_boundary",
+      "successRecords": 0,
+      "failureRecords": 0,
+      "status": "UNSUPPORTED"
+    },
+    {
+      "id": "oxygenos_11_legacy",
+      "vendor": "OnePlus",
+      "model": "*",
+      "rom": "OxygenOS 11",
+      "minApi": 30,
+      "maxApi": 30,
+      "firmwareFingerprint": "",
+      "displayCapabilities": {
+        "ltpo": false,
+        "vrr": false,
+        "arr": false,
+        "foldable": false,
+        "supportedRatesHz": [60, 90, 120],
+        "notes": "Pre-merge OxygenOS 11 (Android 11) predates the unified Oplus display scheduling framework."
+      },
+      "verifiedRefreshInterfaces": [],
+      "verifiedResolutionInterfaces": [],
+      "binderDescriptor": "",
+      "transactionIds": {
+        "codes": {},
+        "pendingReverify": false,
+        "notes": "Lacks both oplusscreenmode and opposcreenmode Binder services."
+      },
+      "applicableBackends": [
+        "read_only"
+      ],
+      "graphicsApis": [
+        "vulkan_1.1",
+        "gles_3.2"
+      ],
+      "gpuDriverLimits": [
+        "No Oplus screenmode framework present on OxygenOS 11."
+      ],
+      "knownIssues": [
+        "OxygenOS 11 was built before OnePlus merged with the ColorOS/Oplus framework and lacks oplusscreenmode/opposcreenmode services."
+      ],
+      "fallbackPaths": [],
+      "verifiedDate": "",
+      "testSource": "smoothnya_documented_incompatibility",
+      "successRecords": 0,
+      "failureRecords": 0,
+      "status": "UNSUPPORTED"
+    },
+    {
+      "id": "realme_ui_go_lite",
+      "vendor": "realme",
+      "model": "*",
+      "rom": "realme UI Go / S / T / R Edition (Lite)",
+      "minApi": 28,
+      "maxApi": 37,
+      "firmwareFingerprint": "",
+      "displayCapabilities": {
+        "ltpo": false,
+        "vrr": false,
+        "arr": false,
+        "foldable": false,
+        "supportedRatesHz": [60],
+        "notes": "Entry-level stripped realme UI editions omit Oplus display scheduling services and typically ship with 60Hz panels."
+      },
+      "verifiedRefreshInterfaces": [],
+      "verifiedResolutionInterfaces": [],
+      "binderDescriptor": "",
+      "transactionIds": {
+        "codes": {},
+        "pendingReverify": false,
+        "notes": "Oplus screenmode services are stripped from realme UI Go/S/T/R Edition."
+      },
+      "applicableBackends": [
+        "read_only"
+      ],
+      "graphicsApis": [
+        "gles_3.2"
+      ],
+      "gpuDriverLimits": [
+        "Stripped OS lacks Oplus display services; 60Hz hardware ceiling cannot be bypassed in software."
+      ],
+      "knownIssues": [
+        "realme UI Go / S / T / R Edition omits oplusscreenmode and oplus_vrr_service; software cannot exceed 60Hz panel hardware."
+      ],
+      "fallbackPaths": [],
+      "verifiedDate": "",
+      "testSource": "smoothnya_documented_incompatibility",
+      "successRecords": 0,
+      "failureRecords": 0,
+      "status": "UNSUPPORTED"
+    }
+  ]
+}
