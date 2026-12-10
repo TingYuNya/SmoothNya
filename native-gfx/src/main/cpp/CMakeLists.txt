@@ -3,9 +3,22 @@ project(smoothnya_gfx LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
 
+# Never link libvulkan.so statically/directly: Vulkan is loaded dynamically via dlopen()
+# so API 28 devices without Vulkan ICDs still load libsmoothnya_gfx.so and fall back to GLES 3.2.
 add_library(smoothnya_gfx SHARED
+    gpu_probe.cpp
+    sr_algorithms.cpp
+    vulkan_pipeline.cpp
+    gles_pipeline.cpp
     smoothnya_gfx_jni.cpp
+)
+
+target_compile_options(smoothnya_gfx PRIVATE
+    -Wall
+    -Wextra
+    -Werror=return-type
 )
 
 find_library(log-lib log)
@@ -18,4 +31,5 @@ target_link_libraries(smoothnya_gfx
     ${android-lib}
     ${egl-lib}
     ${gles3-lib}
+    dl
 )
