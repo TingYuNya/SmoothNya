@@ -5,152 +5,141 @@
 <h1 align="center">丝滑喵 (SmoothNya)</h1>
 
 <p align="center">
-  <strong>面向基于 Oplus 显示调度框架设备的免 Root 全局高刷锁定与分应用刷新率调度工具（ColorOS / OxygenOS / realme UI）</strong>
+  <strong>面向 Android 9–17（API 28+）的免 Root 显示增强与跨厂商高刷调度平台（Oplus 实机验证基线 + 29 厂商适配器 + 原生 Vulkan/GLES 超分与实验性光流插帧架构）</strong>
 </p>
 
 <p align="center">
   <a href="https://github.com/TingYuNya/SmoothNya/releases/latest"><img src="https://img.shields.io/github/v/release/TingYuNya/SmoothNya?style=flat-square&label=Release&color=3482FF" alt="Latest Release"></a>
   <a href="https://github.com/TingYuNya/SmoothNya/actions/workflows/build.yml"><img src="https://img.shields.io/github/actions/workflow/status/TingYuNya/SmoothNya/build.yml?style=flat-square&label=Android%20CI" alt="Android CI"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPLv3-blue.svg?style=flat-square" alt="License: GPL v3"></a>
-  <img src="https://img.shields.io/badge/Android-11%2B%20(API%2030--37)-2E74FF?style=flat-square" alt="Android 11 and above">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0-blue.svg?style=flat-square" alt="License: GPL-3.0"></a>
+  <img src="https://img.shields.io/badge/Android-9%20--%2017%20(API%2028%2B)-2E74FF?style=flat-square" alt="Android 9 to 17 (API 28+)">
   <img src="https://img.shields.io/badge/Verified-Find%20N6%20(ColorOS%2017.0.1)-1F883D?style=flat-square" alt="Real-device verified on OPPO Find N6 ColorOS 17.0.1">
 </p>
 
 <p align="center">
   <a href="https://github.com/TingYuNya/SmoothNya/releases/latest"><strong>前往 Releases 下载最新安装包 (SmoothNya-Universal.apk)</strong></a>
+  &nbsp;|&nbsp;
+  <a href="COMPATIBILITY.md"><strong>完整兼容矩阵</strong></a>
+  &nbsp;|&nbsp;
+  <a href="CHANGELOG.md"><strong>更新日志</strong></a>
 </p>
 
 ---
 
 ## 免责声明
 
-本工具通过 Android 跨进程通信（Binder / 反射互操作）调用了 ColorOS / Oplus 未公开的系统底层刷新率调度接口，**后续系统 OTA 更新或安全补丁随时可能封堵或变更相关接口导致部分或全部功能失效**；同时，强制锁定高刷新率及禁用 LTPO 静态降帧会显著增加整机功耗、屏幕老化风险与机身发热，**一切使用后果与风险均由使用者自行承担**。本项目仅包含原创应用代码与资源，不包含任何厂商专有系统文件或反编译产物。
+本工具在兼容设备上通过 Android 跨进程通信（Binder / 反射互操作 / 系统设置 / `MediaProjection`）调用显示调度、分辨率与原生 GPU 渲染接口：**后续系统 OTA 更新或安全补丁随时可能变更或限制未公开接口导致部分功能失效**；强制锁定高刷新率、禁用 LTPO 静态降帧以及运行实时 GPU 超分或实验性光流插帧均会明显增加整机功耗、机身发热与屏幕老化风险，**一切使用后果与风险均由使用者自行承担**。
+
+本项目基于 **GNU General Public License v3.0 (GPL-3.0)** 开源，仅包含原创应用/C++17 代码与合规归属的开放算法（见 [`THIRD_PARTY_NOTICES`](THIRD_PARTY_NOTICES)），**不包含任何厂商专有系统文件、反编译产物、`Lossless.dll` 提取器或闭源第三方二进制 DLL**。
 
 ---
 
-## 适配状态与兼容说明
+## 适配状态与四级真实性披露
 
-> **真实性原则**：本项目坚持如实披露兼容边界，不以单一测试机推演“全系适配”。截至 `v1.4.4`，**仅 1 台设备完成作者本人的实机验证**；其余所有系统分支与机型均按实际技术依据与社区反馈状态严格分级标注。
+> **真实性原则**：本项目绝不以单一测试机推演“全品牌全版本已验证”。截至 `v2.0.0`，**仅 1 台设备完成作者本人实机验证**（且仅限 Oplus 刷新率锁定、折叠屏切换同步与可选 Shizuku ADFR 3.0 通道）；其余 28 个厂商适配器、API 28–36 路径以及 v2.0.0 新增的全部原生 GPU / 神经超分 / 光流插帧 / 分辨率与权限模块均明确标注为 **已完成代码与单元测试 / 待真机验证**。完整明细请参阅 [`COMPATIBILITY.md`](COMPATIBILITY.md)。
 
-### 1. 实机已验证（Verified）
-
-| 设备型号 | 系统版本 | 已实机验证通过项 |
+| 兼容分级 | 覆盖范围 | 真实状态与说明 |
 | --- | --- | --- |
-| **OPPO Find N6 卫星通信版** | **ColorOS 17.0.1（Android 17 / API 37）** | 全局锁定 `120 / 90 / 60 Hz` 与切回 `智能自动`；折叠屏内外双屏折合切换状态同步；可选 Shizuku 通道关闭 ADFR 3.0 硬件 1 Hz 静态降帧（切回自动或省电模式时还原）；分应用无障碍规则、控制中心磁贴与省电联动 |
-
-### 2. 已知待验证 / 存在限制风险（Pending Verification / Known Caveat）
-
-| 系统分支 | Android 基线 | 现状与风险如实说明 |
-| --- | --- | --- |
-| **ColorOS 16 / 16.1**<br>同基线 **OxygenOS 16 / realme UI 7.0** | Android 16（API 36） | 已有实测用户反馈 **OPPO Find X8 Ultra（ColorOS 16.1）** 在 `v1.4.2` 上开启强锁 120 Hz 时界面无报错但屏幕实际仍停留在 60 Hz。`v1.4.3`–`v1.4.4` 已补充多通道自适应升级（140 级 Token 会话强锁、150 级高优、70 级插帧直通、130 级保高刷以及修复后的 Shizuku 系统级通道）与一键复制诊断信息功能。**目前仍待 ColorOS 16 / 16.1 实机反馈验证，不保证免权限通道必然生效**，部分版本可能需要借助 Shizuku 或仍受系统策略限制。 |
-| **ColorOS 11 / realme UI 2.0** | Android 11（API 30） | 仅基于早期 `opposcreenmode` 服务接口（`v1.4.4` 改为实时探测 Binder 接口描述符，以兼容 `opposcreenmode` 绑定 `IOplusScreenMode` 或 `IOppoScreenMode`）做理论兼容，**未经作者实机测试**；该基线不含 `oplus_vrr_service`，不支持 ADFR 2.0 / 3.0 防 1 Hz 功能。 |
-
-### 3. 理论兼容 · 未经作者实机验证（Theoretical / Community Feedback Welcome）
-
-基于 Oplus 统一显示调度框架（提供 `oplusscreenmode` 服务），以下系统版本在接口层面上属于**理论兼容，但尚未经过作者逐一实机验证**：
-
-| Android 版本（API） | ColorOS | OxygenOS | realme UI | 当前兼容分级 |
-| --- | --- | --- | --- | --- |
-| Android 11（API 30） | ColorOS 11 | **不支持**（OxygenOS 11 未合并框架） | realme UI 2.0 | ColorOS 11 / realme UI 2.0 属「已知待验证」；OxygenOS 11 明确不支持 |
-| Android 12（API 31） | ColorOS 12 | OxygenOS 12 | realme UI 3.0 | 理论兼容（未实机验证） |
-| Android 13（API 33） | ColorOS 13 | OxygenOS 13 | realme UI 4.0 | 理论兼容（未实机验证） |
-| Android 14（API 34） | ColorOS 14 | OxygenOS 14 | realme UI 5.0 | 理论兼容（未实机验证） |
-| Android 15（API 35） | ColorOS 15 | OxygenOS 15 | realme UI 6.0 | 理论兼容（未实机验证） |
-| Android 16（API 36） | ColorOS 16 / 16.1 | OxygenOS 16 | realme UI 7.0 | **已知待验证 / 存在限制风险**（见第 2 节） |
-| Android 17（API 37） | ColorOS 17 | OxygenOS 17（未上市基线） | realme UI 8.0（未上市基线） | 仅 **OPPO Find N6（ColorOS 17.0.1）** 已实测；其余机型与分支尚未实机验证 |
-
-- **关于具体机型**：除上述已实测的 **OPPO Find N6** 外，所有搭载完整 Oplus 显示框架的 **OPPO**（Find X / 其他 Find N / Reno / K / A 高刷机型 / OPPO Pad）、**一加（OnePlus）**（数字旗舰 / Ace / OnePlus Open / OnePlus Pad）、**真我（realme）**（GT / Neo 等完整版 realme UI 高刷机型）均属于**理论兼容，未经作者逐一实机验证**。
-- **欢迎提交实测反馈**：如果你在其他机型或系统版本上完成了测试（无论生效与否），欢迎在应用内进入 **「关于 → 兼容性诊断信息」** 一键复制脱敏诊断报告（仅含机型、ROM 版本、显示模式及底层通道状态，不含隐私数据），前往 [GitHub Issues](https://github.com/TingYuNya/SmoothNya/issues) 反馈。经核实的实测结果将持续补充至本页「实机已验证」列表。
-
-### 4. 明确不支持或存在硬件物理限制（Not Supported / Hardware Limits）
-
-- **Android 10 及以下（API <= 29）**：应用最低要求 `minSdk = 30`（Android 11），无法安装。
-- **OxygenOS 11（Android 11）**：处于一加合并 ColorOS 底层框架之前，系统无 `oplusscreenmode` / `opposcreenmode` 服务。
-- **realme UI Go / S / T / R Edition**：面向入门产品的精简版系统（常见于部分 realme C 系列、Narzo 入门款、realme Pad Mini 等），不含 Oplus 显示调度服务。
-- **非 Oplus 品牌设备**：小米 / Redmi、三星、vivo / iQOO、华为 / 荣耀、Google Pixel 等均不含 Oplus 显示服务。在未检测到 Oplus 服务时，应用仅在用户授予「修改系统设置（`WRITE_SETTINGS`）」权限后提供标准 `Settings.System`（`min_refresh_rate` / `peak_refresh_rate`）最佳努力回退，**不保证生效**（多数非 Oplus 系统调度器会覆盖或忽略该键值）。
-- **60 Hz 物理屏幕与 60 Hz 副屏**：软件无法突破屏幕面板的硬件刷新率上限。例如 60 Hz 平板与入门机型（OPPO Pad Air、realme Pad、60 Hz 入门 A / C 系列），以及 **OPPO Find N 初代、Find N2 Flip、Find N3 Flip 的 60 Hz 外屏**，在对应屏幕上最高仅能运行于 60 Hz（应用会自动识别当前活动屏幕的物理上限，不会在 60 Hz 副屏上误报锁帧失败）。
-
-### 硬件刷新率与场景限制说明
-
-1. **动态档位识别与 144 Hz / 165 Hz 限制**：应用在运行时通过 `Display.getSupportedModes()` 读取本机内置屏幕支持的档位，覆盖常见市售高刷档位 `60 / 72 / 90 / 120 / 144 / 165 Hz`（不按机型硬编码）。但 **144 Hz / 165 Hz 尚未经作者实机验证**，且实际使用中高于 120 Hz 的目标档位可能因系统设置上限为 120 Hz、部分 144 Hz OLED 开启「单脉冲类 DC 调光」后的硬件封顶，或 165 Hz 仅对游戏白名单开放而实际停留于 120 Hz。
-2. **后台划掉后的锁帧保持差异**：当设备命中**无绑定 Token 通道**（`ps140_null` / `nearflash150` / `norm70_null` / `memc70`）时，投票不绑定应用进程，划掉后台后锁帧仍可保持；但当系统（如部分 ColorOS 16 / 16.1 场景）回退至 **Token 绑定会话通道**（`ps140_token` / `mgr_ps140` / `norm70_token`）时，系统 `DeathRecipient` 会在应用进程被杀后自动回收锁帧投票，**此时必须将应用保留在后台并关闭电池优化**。
-3. **独立插帧芯片（MEMC / Pixelworks / Oplus FRC）交互说明**：作者尚未在搭载独显插帧芯片的真机上完成实测。技术上，**70 级温控友好模式**与硬件 MEMC 共享 `PRIORITY_MEMC (70)` 优先级，在开启游戏插帧时可能发生相互覆盖或冲突；**140 级强锁模式**会压制 70 级投票与系统温控降频，在高负载场景下会明显增加 SoC 与独显发热及整机功耗。
-4. **LTPO OLED 与 LCD 屏幕差异**：禁用静止掉帧（ADFR 2.0 / 3.0）及 Shizuku 硬件 1 Hz 防护**仅适用于具备 `oplus_vrr_service` 的 LTPO OLED 屏幕**（已实测机型仅 OPPO Find N6）。LCD 平板 / 手机及非 LTPO 屏幕本身无硬件 1 Hz 动态降帧能力，无需开启 ADFR 或 Shizuku 防 1 Hz 选项。
-5. **外接显示器与投屏场景**：连接 60 Hz 外接显示器、有线投屏或无线投屏时，ColorOS 可能触发 `PRIORITY_LOWRATE_DISPLAY (110)` 策略，导致 70 级温控友好模式被系统压回 60 Hz。
+| **1. 实机已验证（Verified）** | **OPPO Find N6 卫星通信版**（`PLP120`，ColorOS 17.0.1 / Android 17 / API 37） | 唯一经作者真机验证的设备，已验证范围包括：Oplus 全局锁定 `120 / 90 / 60 Hz` 与切回 `智能自动`、折叠屏内外双屏切换状态同步、可选 Shizuku 关闭 ADFR 3.0 硬件 1 Hz 静态降帧与自动还原、分应用无障碍规则、控制中心快捷磁贴与省电联动。 |
+| **2. 部分支持 / 已知待验证（Partial / Known Caveat）** | **OPPO Find X8 Ultra**（ColorOS 16.1 / API 36）及同基线 ColorOS 16 / OxygenOS 16 / realme UI 7.0；ColorOS 11 / realme UI 2.0 | 社区反馈 Find X8 Ultra（ColorOS 16.1）在 `v1.4.2` 上开启强锁 120 Hz 时界面无报错但屏幕实际停留在 60 Hz。`v1.4.3`–`v2.0.0` 已补充多通道自适应升级（`ps140_token`、`nearflash150`、`memc70`、`fod130`）与 ColorOS 16+ UID-2000 `peak_refresh_rate=1` 策略（强制经 `VerificationEngine` 核验物理 `Display.Mode`），**仍待真机复测验证**。ColorOS 11 / realme UI 2.0 仅理论兼容且无 `oplus_vrr_service`。 |
+| **3. 理论兼容 / 未测试 / 实验性（已完成代码与单元测试 · 待真机验证）** | 其余 **28 个厂商适配器**（OnePlus ColorOS / OxygenOS 12–15、realme UI 3–6、Samsung One UI、Xiaomi MIUI / HyperOS、Redmi、POCO、vivo OriginOS / Funtouch OS、iQOO、Google Pixel、AOSP、LineageOS、Nothing OS、Motorola、Sony Xperia、ASUS ZenUI / ROG UI、HONOR MagicOS、Huawei EMUI、旧版兼容 APK 的 HarmonyOS 2/3/4、nubia MyOS、REDMAGIC OS、Lenovo ZUI、TECNO HiOS、Infinix XOS、Generic Android）、API 28–36 构建、Vulkan 1.1 / GLES 3.2 超分、NCNN 神经超分、光流插帧、Wireless ADB、Dhizuku、Root、7 级分辨率引擎 | 全部核心引擎均已通过 JVM 单元测试及 NDK 双 ABI（`arm64-v8a` / `armeabi-v7a`）交叉编译，零虚构 OEM 私有键；**尚未经过作者真机实测**，欢迎在应用内复制脱敏诊断报告至 [GitHub Issues](https://github.com/TingYuNya/SmoothNya/issues) 协助实机验证。 |
+| **4. 明确不支持或受硬件物理限制（Unsupported）** | **HarmonyOS NEXT 原生系统**、**Android 8.1 及以下（API <= 27）**、**OxygenOS 11 Oplus 通道**、**realme UI Go / S / T / R Edition Oplus 通道**、**受保护 DRM / `FLAG_SECURE` 内容捕获**、**物理 60 Hz 面板与 60 Hz 副屏突破上限**、**真 FSR 2 / FSR 3 游戏内时域超分及闭源 `Lossless.dll`** | 操作系统非 Android、低于 `minSdk = 28`、厂商精简服务、Android 平台硬安全边界或面板物理限制，明确不可支持且绝不绕过安全机制。 |
 
 ---
 
-## 核心特性
+## 核心特性与成熟度区分
 
-- **Oplus 底层全局锁帧与多通道自适应**：优先直接与 Oplus 显示模式服务交互，避免标准 `min_refresh_rate` 在高版本 ColorOS 上被系统重置。内置实测核验与多通道级联回退（140 级无 Token / Token 会话、150 级高优、70 级插帧直通、130 级保高刷及 Shizuku 系统级通道），持久记录已触发的高优先级通道并在切回自动或进入省电模式时完整释放，同时提供一键复制脱敏诊断信息。
-- **分应用刷新率规则**：通过轻量事件驱动的无障碍服务（声明 `canRetrieveWindowContent="false"`，仅订阅前台窗口切换事件、不读取任何屏幕内容、零后台轮询），支持为单个应用单独指定「跟随全局」「系统自适应」或任意本机支持档位；自动忽略输入法、状态栏、侧边栏、游戏浮窗与系统弹窗，降低切换闪烁。
-- **动态内置屏幕档位识别**：自动读取本机内置显示面板的真实刷新率（常见 `60 / 72 / 90 / 120 / 144 / 165 Hz`，过滤外接 / 投屏虚拟显示器干扰）并自适应生成选择卡片与控制中心循环列表。
-- **双策略可选**：
-  - **强锁模式（140 级优先权，默认）**：压制系统温控降频、低亮度降频及单应用限帧，但会带来更高发热与耗电。
-  - **温控友好模式（70 级优先权）**：覆盖常规应用与低亮度限帧，同时保留系统高温降频保护；在开启硬件 MEMC 插帧或外接 60 Hz 屏幕时可能受更高优先级策略覆盖。
-- **禁止静止掉帧（ADFR 2.0 / 3.0，仅限 LTPO OLED）**：
-  - 支持在具备 `oplus_vrr_service` 的 LTPO 设备上关闭 ADFR / TouchIdle；
-  - 内置轻量零依赖 Shizuku v13 桥接（**完全可选**）：授权 Shizuku 后，可在支持的 ADFR 3.0 LTPO 面板（已在 **OPPO Find N6** 实机验证）上关闭硬件 1 Hz 静态降帧；切回自动、进入省电模式或切换到自适应应用时自动还原。
-- **省电模式联动（可选）**：通过系统原生 `JobScheduler` 的 `TriggerContentUri` 监听普通省电（`low_power`、`oplus_power_save_mode`）与超级省电（`super_powersave_mode_state`），零常驻通知；进入省电自动暂停全局及分应用高刷并恢复 LTPO，退出省电后自动恢复。
-- **下拉控制中心磁贴**：内置猫耳耳机主题快捷磁贴，支持「一键开关自动与锁定」或「循环切档」两种单击行为；长按磁贴可直达设置页。
-- **开机自动恢复**：重启后按上次选定档位自动重新锁定（需开启系统自启动权限；若当前依赖 Shizuku 通道，重启后需先重新激活 Shizuku）。
-- **多端自适应与极简澎湃风格 UI**：适配 Android 15–17 全面屏 Edge-to-Edge 与挖孔安全区，实时响应屏幕尺寸变化（覆盖 `<320 dp` 竖折窄外屏单列、直板手机、折叠屏展开双栏与平板宽屏）；支持日夜间 OLED 纯黑自适应与减弱动态效果；零第三方 SDK、零联网权限。
+### 已完成且实机验证（仅限 OPPO Find N6 / ColorOS 17.0.1）
+
+- **Oplus 免权限全局高刷锁定与双策略**：直接与 Oplus 显示模式服务交互，支持 `120 / 90 / 60 Hz` 与 `智能自动`；提供强锁模式（140 级）与温控友好模式（70 级），并支持实时物理 `Display.Mode` 核验与高优先级脏通道干净释放。
+- **折叠屏内外双屏状态同步与动态档位识别**：过滤外接/投屏虚拟显示器干扰，动态读取本机内置面板支持档位，在 60 Hz 副屏上主动跳过超硬件上限升级。
+- **可选 Shizuku ADFR 3.0 防硬件 1 Hz**：仅对具备 `oplus_vrr_service` 的 LTPO OLED 生效；切回自动、省电或自适应应用时自动还原。
+- **分应用刷新率规则、快捷磁贴与零通知省电联动**：无障碍服务声明 `canRetrieveWindowContent="false"` 且零轮询，自动忽略输入法/状态栏/弹窗；通过 `JobScheduler` 的 `TriggerContentUri` 监听普通/超级省电模式，零常驻通知；支持下拉快捷磁贴与开机自动恢复。
+
+### 已完成代码与自动化测试 · 待真机验证（v2.0.0 全平台扩展）
+
+- **8 级权限后端与零静默提权（`:core`）**：统一协调 `NORMAL_SDK`、`WRITE_SETTINGS`、`SECURE_SETTINGS`、`WIRELESS_ADB`（API 30+ 本地 TLSv1.3/SPAKE2 纯 Java 客户端）、`SHIZUKU`、`DHIZUKU`（严格遵循 AOSP 11 键全局白名单）、`ROOT`（默认关闭，仅显式开启后探测）与 `READ_ONLY`；支持一次性 `pm grant WRITE_SECURE_SETTINGS` 后优先使用低开销非常驻通道。
+- **7 阶段回退引擎、原子快照与 Ed25519 兼容库（`:core`）**：所有状态变更严格执行 `Probe -> Plan (13 维评分) -> Snapshot (fsync 原子落盘 + ABSENT 建模) -> Apply -> Verify (拒绝仅凭 exit:0 或未核验 norm70_null:ok) -> Monitor -> Restore (LIFO 逆序 + 防覆盖用户外部修改)`，内置熔断器、TTL 失败缓存与防循环机制；内置兼容库支持 fail-closed Ed25519 验签与纯数据 Schema 审计。
+- **29 个厂商适配器与跨厂商刷新率引擎（`:core`）**：覆盖 Oplus 4 分支、Samsung One UI（严格 `0/1/2` 枚举 + `SemFloatingFeature` + `IRefreshRateToken` 租约）、Xiaomi/Redmi/POCO（MIUI / HyperOS 1/2/3 双键快照路由）、vivo/iQOO（`vivo_screen_refresh_rate_mode` + 能力门控 `rms` Binder）及 17 个零虚构私有键的标准 AOSP 适配器；主动拦截 HarmonyOS NEXT 并规避 Lenovo ZUI 误写问题。
+- **7 级最小影响面分辨率引擎（`:core`）**：优先按应用级 `cmd game set --downscale`（严格区分 Android 13 英文模式词与 Android 14+ 数字模式），仅在显式允许时触及全局逻辑 `wm size / density`，强制偶数保比例、`density >= 72` 下限、写前快照与 **15 秒倒计时确认自动回滚**，并如实区分逻辑分辨率与游戏实际渲染分辨率。
+- **免 Root 实时空间超分与 C++17 原生 GPU 管线（`:core` + `:native-gfx`）**：基于 `MediaProjection`（API 34+ 单应用任务捕获与 `VirtualDisplay.resize()`）+ 零拷贝 `AHardwareBuffer`（API 31+ `AHardwareBuffer_getId()` LRU 缓存，保留 UBWC/AFBC），主路径采用动态 `dlopen` 加载的 **Vulkan 1.1 Compute**，失败或 `VK_ERROR_DEVICE_LOST` 时无崩溃自动降级至 **OpenGL ES 3.2**（HWUI 安全 EGL + 有符号 `GL_RGBA16F` FBO 池）；内置 **AMD FSR 1.0 (EASU+RCAS)**、**AMD FidelityFX CAS**、**Anime4K 2-Pass CReLU**、**Lanczos-2**、**Catmull-Rom Bicubic** 与 **Bilinear**，并配备自捕获死循环检测与 `FLAG_SECURE` 自动暂停保护。
+- **迟滞温控调度与折叠屏姿态隔离（`:core`）**：`PerformanceGovernor` 在过热或帧超时时按 `FULL_ENHANCED -> FRAMEGEN_PAUSED -> SR_REDUCED -> NATIVE_BYPASS` 逐级平滑降档（临界高温零延迟直通，不可读传感器严格返回 `N/A`）；`FoldableDisplayCoordinator` 按 `(displayId, uniqueId, posture)` 严格隔离多屏配置。
+
+### 实验性功能 · 默认关闭 · 待真机验证
+
+- **基准门控轻量神经超分（`ncnn_upscaler`）**：支持 `FSRCNN-2x` / `ESPCN-2x` / `FSRCNNX-2x`，可选通过 `-DSMOOTHNYA_NCNN_DIR` 链接 BSD-3-Clause Tencent `ncnn` Vulkan FP16（默认构建内置零外部依赖 C++17 回退运行时）；启用前强制通过 `benchmarkModelMs()` 实测耗时与 NaN/Inf 校验门控，不达标则拒绝开启并退回空间超分。
+- **100% 原创 GPL-3.0 金字塔光流插帧引擎（`FrameGenerationEngine` / `optical_flow_fg`）**：与刷新率及超分模块完全解耦隔离；实现 3 级高斯金字塔、双向 SAD+LK 亚像素光流、前后一致性遮挡检测、256-bin 切镜旁路、8x8 FNV-1a 重复帧过滤、前向 Splatting 运动补偿合成与 Mali subgroup-16 安全着色器描述符；严格区分 `sourceFps` / `captureFps` / `generatedFps` / `presentedFps` / `displayHz` 五项真实指标，绝不将简单线性混合冒充插帧，并内置延迟、抖动、连续失败与温控自动熔断。
 
 ---
 
 ## 权限、系统限制与授权说明
 
-| 功能 | 所需权限 / 方式 | 实际情况与注意事项 |
-| --- | --- | --- |
-| 基础全局锁高刷（Oplus 兼容通道） | 默认无需额外权限 | **目前仅在 OPPO Find N6（ColorOS 17.0.1）实机验证免权限生效**；ColorOS 16 / 16.1 免权限路径待实测验证，必要时可能需配合 Shizuku |
-| 非 Oplus / 精简框架回退 | `WRITE_SETTINGS`（可选） | 在缺失 Oplus 服务时引导前往「修改系统设置」授权，按最佳努力尝试写入标准 `Settings.System`，**不保证生效** |
-| 分应用刷新率规则 | 无障碍服务（可选） | 仅订阅 `TYPE_WINDOW_STATE_CHANGED`，声明 `canRetrieveWindowContent="false"`，无法读取屏幕内容 |
-| 控制中心磁贴、开机恢复与省电联动 | `RECEIVE_BOOT_COMPLETED` | 需在系统设置中放行自启动与电池优化，否则会被系统后台冻结拦截 |
-| 关闭 ADFR / TouchIdle（ADFR 2.0） | `WRITE_SECURE_SETTINGS`（可选） | 仅限 LTPO 设备；可通过 Shizuku 自动写入，或通过电脑 ADB 一次性授权 |
-| 彻底防硬件 1 Hz（ADFR 3.0）及系统级回退 | Shizuku 授权（可选） | 在应用内点击对应项即可请求 Shizuku 授权；用于 ADFR 3.0 LTPO 防 1 Hz，或作为 ColorOS 16 等受限系统的兜底通道 |
+SmoothNya 遵循**零静默提权**原则：任何新增权限或特权通道均需用户显式确认，未授权时自动限定在当前已具备的最低权限集合内运行。
 
-如不使用 Shizuku，仅需通过电脑 ADB 一次性授予 `WRITE_SECURE_SETTINGS`（重启保留）：
+| 能力 / 通道 | 所需权限或方式 | 适用场景与真实边界 |
+| --- | --- | --- |
+| Oplus 基础全局锁帧 | 默认无需额外权限 | 目前仅在 **OPPO Find N6 (ColorOS 17.0.1)** 实机验证免权限生效；ColorOS 16 / 16.1 待实测验证 |
+| 标准系统设置回退 | `WRITE_SETTINGS`（可选） | 写入标准 `Settings.System`（`min_refresh_rate` / `peak_refresh_rate`），多数 OEM 调度器可能覆盖，强制经 `Display.Mode` 核验 |
+| 持久化高阶设置与 `IWindowManager` | `WRITE_SECURE_SETTINGS`（可选，重启保留） | 通过电脑 ADB 或已授权的 Shizuku / Wireless ADB 一次性授予，授予后优先替代常驻 Shizuku 通道 |
+| 特权 Shell / `cmd game` / ADFR 3.0 / OEM Binder 代理 | Shizuku 或 Wireless ADB（API 30+，可选） | 用于 ADFR 3.0 防硬件 1 Hz、`cmd game set`、ColorOS 16+ 兜底、Samsung 令牌租约与 vivo `rms` 通道 |
+| Device Owner 受限辅助 | Dhizuku（可选） | 严格限定于 AOSP 11 键全局白名单（主要可用于辅助开启 `adb_wifi_enabled`），**无法**直接修改刷新率或执行 `cmd game` / `wm` |
+| Root 通道 | `su`（**默认关闭**，需用户显式开启 Opt-In） | 未开启前永不探测或触发 Superuser 弹窗；开启后仍处于最低优先级并受同样快照与回滚约束 |
+| 分应用刷新率规则 | 无障碍服务（可选） | 仅订阅窗口切换事件，声明 `canRetrieveWindowContent="false"`，无法读取屏幕内容 |
+| 实时空间超分 / 实验性光流预览 | `MediaProjection` 会话授权（可选） | 严格遵守 Android 14+ 单应用捕获与 `FLAG_SECURE` / DRM 硬件红线 |
+
+通过电脑 ADB 一次性授予 `WRITE_SECURE_SETTINGS`（重启保留）：
 
 ```bash
 adb shell pm grant com.hzlock.coloros android.permission.WRITE_SECURE_SETTINGS
 ```
 
-### Android 13+ 侧载「受限设置」说明
+### Android 13+ 侧载「受限设置」与 ColorOS 后台保活
 
-通过 APK 文件直接安装（侧载）后，Android 13 及以上系统会默认限制启用无障碍服务（开关呈灰色不可点）。若未启用 Shizuku 自动放行，请按以下步骤手动解锁：
-
-1. 前往系统 **「设置 → 应用管理 → 丝滑喵」**（应用信息页）；
-2. 点击页面右上角菜单（三个点），选择 **「允许受限设置」** 并通过身份验证；
-3. 返回无障碍设置，即可开启 **「丝滑喵 · 分应用刷新率」**。
-
-### ColorOS 后台保活与自启动说明
-
-ColorOS 的自启动管理与后台墓碑机制（Oplus Hans）默认会拦截开机广播及后台作业调度。如需确保以下功能可靠运行，请前往系统电池与权限设置中为「丝滑喵」开启 **允许自启动**、**允许后台行为** 并关闭 **电池优化**：
-
-- 重启后的**开机自动恢复锁定**（若设备依赖 Shizuku 通道，重启后仍需先重新激活 Shizuku）；
-- **省电模式 / 超级省电自动联动**；
-- 命中 **Token 绑定回退通道**时的持续锁帧。
+- **解锁侧载无障碍开关（Android 13+）**：前往系统 **「设置 -> 应用管理 -> 丝滑喵」**，点击右上角菜单选择 **「允许受限设置」** 并验证身份后，即可在无障碍设置中启用 **「丝滑喵 · 分应用刷新率」**。
+- **ColorOS 后台保活**：如需开机自动恢复、省电模式联动或在命中 Token 绑定通道时维持锁帧，请前往系统电池与权限设置为「丝滑喵」开启 **允许自启动**、**允许后台行为** 并关闭 **电池优化**。
 
 ---
 
-## 工作原理概述
+## 技术文档索引
 
-1. **实时接口探测与多通道自愈**：按序探测 `oplusscreenmode` 与 `opposcreenmode`，通过 `IBinder.getInterfaceDescriptor()` 实时读取底层接口描述符（避免旧版 `opposcreenmode` 绑定 `IOplusScreenMode` 时的接口错配），再结合反射解析事务号。提交 140 级或 70 级投票后自动核验当前活动屏幕的实时 `Display.Mode`（在 60 Hz 副屏或物理上限不足的屏幕上主动跳过升级）；若未生效则按序尝试多通道回退，并将已触发的高优先级通道持久化记录，确保切回自动或进程重启后均可干净释放所有投票与系统键值。
-2. **ADFR 与静态防掉帧**：仅在检测到 `oplus_vrr_service` 的 LTPO 设备上操作 `settings_shutdown_adfr_oti`；在已授权 Shizuku 的 ADFR 3.0 设备上同步切换 `adfr_factory_mode`，并在切回自动或省电时还原。
-3. **分应用规则优先级**：`省电模式暂停高刷 > 当前前台应用独立规则 > 全局锁定档位`。内置状态去重缓存，停留在同一应用或相同目标档位时不重复发起 Binder 或 Shizuku 调用。
-4. **零通知省电联动**：注册 `JobInfo.TriggerContentUri` 监听 `low_power`、`oplus_power_save_mode` 与 `super_powersave_mode_state` 变化，无需常驻前台服务通知即可在后台响应省电开关。
+| 文档 | 内容摘要 |
+| --- | --- |
+| [`RESEARCH.md`](RESEARCH.md) | 22 个上游开源仓库（含 AOSP `frameworks/base` 与 `frameworks/native`）源码级机制、缺陷与 GPL-3.0 协议审计 |
+| [`ARCHITECTURE.md`](ARCHITECTURE.md) | `v1.4.4` 既有代码审计、多模块架构拓扑、7 阶段核心管线与图形/插帧解耦设计 |
+| [`COMPATIBILITY.md`](COMPATIBILITY.md) | **API 28–37 系统接口矩阵**、**29 个厂商适配器矩阵**、**五大移动 GPU 家族矩阵**与**功能成熟度分级表** |
+| [`PERMISSION_BACKENDS.md`](PERMISSION_BACKENDS.md) | 8 级权限后端优先级、能力矩阵、一次性 `WRITE_SECURE_SETTINGS` 授权流、Dhizuku 真实边界与 Wireless ADB 流控 |
+| [`FALLBACK_ENGINE.md`](FALLBACK_ENGINE.md) | 7 阶段回退引擎、13 维策略评分、真实性核验护栏、稳定性熔断、原子快照与防外部修改冲突恢复 |
+| [`SUPER_RESOLUTION.md`](SUPER_RESOLUTION.md) | 免 Root `MediaProjection` 捕获、零拷贝 `AHardwareBuffer`、Vulkan 1.1 / GLES 3.2 超分数学公式与移动 GPU 缺陷规避 |
+| [`FRAME_GENERATION.md`](FRAME_GENERATION.md) | 实验性原创金字塔光流插帧、基准门控 NCNN 轻量神经超分、5 指标真实帧率标准、熔断机制与实机验证清单 |
+| [`SECURITY.md`](SECURITY.md) | 零静默提权、禁止削弱系统安全边界、`FLAG_SECURE`/DRM 红线、Ed25519 验签与纯数据 Schema 强制门禁 |
+| [`TEST_REPORT.md`](TEST_REPORT.md) | 多模块自动化单元测试、NDK 交叉编译与发布检验报告（由最终测试流水线生成） |
+| [`CHANGELOG.md`](CHANGELOG.md) | 从 `v1.4.0` 到 `v2.0.0`（含 M1–M10 全里程碑）的完整版本变更记录 |
+| [`THIRD_PARTY_NOTICES`](THIRD_PARTY_NOTICES) | 全部 GPL-3.0 兼容上游算法/规范的许可证归属与版权声明 |
 
 ---
 
-## 本地构建与自动化发布
+## 本地构建与自动化 CI
 
-本项目不依赖 Gradle 与任何外部第三方库，仅需 **JDK 17** 与 **Android SDK（Platform API 35 + Build-Tools 35.0.0）** 即可完成编译与签名。
+### 构建环境要求
+
+- **JDK 17**（Temurin / OpenJDK 17）
+- **Android SDK**：
+  - `platforms;android-35`（`compileSdk = 35`，`minSdk = 28`）
+  - `build-tools;35.0.0`
+  - `ndk;27.3.13750724`
+  - `cmake;3.31.6`
+- 仓库内置 Gradle Wrapper（Gradle `8.11.1` / AGP `8.7.3` / Kotlin `2.0.21`），无需手动预装 Gradle。
 
 ### Linux / macOS
 
 ```bash
 export ANDROID_HOME=/path/to/android-sdk
-chmod +x ./build.sh
+chmod +x ./gradlew ./build.sh
+
+# 1. 运行全模块单元测试（:core / :native-gfx / :app）
+./gradlew :core:testDebugUnitTest :native-gfx:testDebugUnitTest :app:testDebugUnitTest --no-daemon
+
+# 2. 编译、对齐并签名 Release APK（输出至仓库根目录 SmoothNya-Universal.apk）
 ./build.sh
 ```
 
@@ -158,16 +147,24 @@ chmod +x ./build.sh
 
 ```powershell
 $env:ANDROID_HOME = "C:\path\to\android-sdk"
+
+# 1. 运行全模块单元测试（:core / :native-gfx / :app）
+.\gradlew.bat :core:testDebugUnitTest :native-gfx:testDebugUnitTest :app:testDebugUnitTest --no-daemon
+
+# 2. 编译、对齐并签名 Release APK（输出至仓库根目录 SmoothNya-Universal.apk）
 powershell -ExecutionPolicy Bypass -File .\build.ps1
 ```
 
-构建完成后将在仓库根目录生成已对齐并签名的 `SmoothNya-Universal.apk`。
+> **可选 Tencent `ncnn` Vulkan SDK 编译开关**：默认构建零外部二进制依赖；如需在本地交叉编译时启用上游 `BSD-3-Clause` Tencent `ncnn` Vulkan FP16 运行时，可向 CMake 传递 `-DSMOOTHNYA_NCNN_DIR=/path/to/ncnn-android-vulkan`。
 
-GitHub Actions 工作流（[`.github/workflows/build.yml`](.github/workflows/build.yml)）的自动化流程如下：
+### GitHub Actions 自动化流水线
 
-- **构建与校验**：每次向 `main` / `master` 推送、推送 `v*` 标签或提交 Pull Request 时，自动执行仓库合规审计、资源编译、DEX 转换、APK 签名校验与 `aapt2` 清单检查；
-- **自动发布与更新 Release**：每次推送至 `main` / `master` 分支（自动读取 `AndroidManifest.xml` 中的 `v<versionName>`）或推送 `v*` 标签时，自动发布或覆盖更新对应的 GitHub Release，并附带 `SmoothNya-Universal.apk` 与 `SHA256SUMS.txt`；
-- **固定签名覆盖安装**：官方 Release 产物使用仓库持久化签名密钥签名，后续版本可直接覆盖安装升级，无需卸载旧版（Fork 或无签名密钥的 Pull Request 构建会自动使用临时调试签名）。
+[`.github/workflows/build.yml`](.github/workflows/build.yml) 采用 Node 24 原生 Actions（`checkout@v7`、`setup-java@v6`、`upload-artifact@v7`，零警告），每次推送或 Pull Request 自动执行：
+
+1. 自动补齐 Android SDK API 35、Build-Tools `35.0.0`、NDK `27.3.13750724` 与 CMake `3.31.6`；
+2. 执行仓库合规审计（仅放行 `gradle/wrapper/gradle-wrapper.jar`，严禁任何其他 `.jar`、`.dex`、`.smali`、`Lossless.dll`、`*.dll`、`oplus-services*`、`oplus-framework*`）；
+3. 先行运行全模块单元测试（`:core`、`:native-gfx`、`:app`），全部通过后再执行 `./build.sh` 编译并校验签名；
+4. 自动从 `app/build.gradle.kts` 解析 `versionName`，在推送至 `main` / `master` 或 `v*` 标签时发布或更新 GitHub Release，并附带固定签名的 `SmoothNya-Universal.apk` 与 `SHA256SUMS.txt`（支持直接覆盖升级）。
 
 ---
 
@@ -175,29 +172,48 @@ GitHub Actions 工作流（[`.github/workflows/build.yml`](.github/workflows/bui
 
 ```text
 .
-├── AndroidManifest.xml
-├── build.ps1                                   # Windows 一键编译签名脚本
-├── build.sh                                    # Linux / macOS / CI 编译签名脚本
-├── .github/workflows/build.yml                 # GitHub Actions 自动构建、校验与 Release 发布
+├── settings.gradle.kts                         # Gradle 多模块根配置 (:core, :native-gfx, :app)
+├── build.gradle.kts                            # AGP 8.7.3 + Kotlin 2.0.21 根配置
+├── AndroidManifest.xml                         # 统一应用清单 (minSdk 28, targetSdk 35)
+├── build.sh / build.ps1                        # Linux/macOS 与 Windows 一键编译签名脚本
+├── .github/workflows/build.yml                 # GitHub Actions CI（测试、编译、签名、自动 Release）
 ├── assets/
 │   └── mascot_icon.svg                         # 丝滑喵矢量图标源码
-├── res/                                        # 自适应矢量图标、控制中心磁贴图标、主题与中英资源
-└── src/
-    ├── com/hzlock/coloros/
-    │   ├── MainActivity.java                   # 主设置界面、多端自适应布局与实时刷新率监测
-    │   ├── AppRulesActivity.java               # 分应用刷新率规则管理界面
-    │   ├── AppRuleAccessibilityService.java    # 零轮询前台应用切换监听服务
-    │   ├── MotionKit.java                      # 指数减速动效、折合平滑过渡与减弱动态效果支持
-    │   ├── HyperSwitch.java                    # 自绘弹性动画药丸开关
-    │   ├── DeviceProfile.java                  # 屏幕形态、ROM 版本与本机内置屏幕刷新率探测
-    │   ├── RefreshController.java              # Oplus 显示模式多通道调度、自愈核验与 ADFR 核心
-    │   ├── RefreshTileService.java             # 下拉控制中心快捷磁贴服务
-    │   ├── PowerSaveWatcherJobService.java     # 省电 / 超级省电后台监听任务
-    │   ├── BootReceiver.java                   # 开机自启恢复广播接收器
-    │   ├── ShizukuBridge.java                  # 零依赖 Shizuku v13 Binder 桥接
-    │   └── Prefs.java                          # 全局配置、分应用规则、通道状态与刷新率档位映射
-    ├── moe/shizuku/api/BinderContainer.java    # Shizuku Binder 传输容器
-    └── rikka/shizuku/ShizukuProvider.java      # Shizuku Binder 接收 Provider
+├── app/                                        # :app 应用模块（映射既有 src/ 与 res/ + 扩展 UI 与回归测试）
+│   ├── build.gradle.kts                        # 版本配置 (versionName 2.0.0)、签名与模块依赖
+│   └── src/
+│       ├── main/java/com/hzlock/coloros/ui/    # HyperUiKit 与 v2.0.0 扩展界面/服务
+│       └── test/                               # LegacyBaselineRegressionTest 回归测试
+├── src/ & res/                                 # 完整保留的 v1.4.4 既有界面、Oplus 通道与 Shizuku 桥接
+├── core/                                       # :core 核心平台与编排库（纯 Java 17 + 完整单元测试）
+│   └── src/main/
+│       ├── assets/compat_db_v1.json            # 版本化、支持 Ed25519 验签的纯数据兼容库基线
+│       └── java/com/hzlock/coloros/core/
+│           ├── permission/                     # 8 级权限后端与 BackendManager
+│           ├── engine/                         # CapabilityEngine / StrategyResolver / FallbackEngine / VerificationEngine
+│           ├── recovery/                       # SnapshotManager / FileSnapshotStore / RecoveryManager
+│           ├── compatdb/                       # CompatDatabase / CompatDbMigrator / CompatDbSignatureVerifier
+│           ├── vendor/                         # VendorRegistry 与 29 个厂商适配器
+│           ├── refresh/                        # 跨厂商 RefreshRateEngine 与 5 通道 RefreshMetrics
+│           ├── resolution/                     # 7 级最小影响面 ResolutionEngine 与 15 秒回滚会话
+│           ├── display/                        # FoldableDisplayCoordinator 多屏/折叠屏姿态隔离
+│           ├── superres/                       # 免 Root SuperResolutionEngine / MediaProjection / 自捕获环检测
+│           ├── governor/                       # PerformanceGovernor 迟滞温控调度与真实传感器读取
+│           └── framegen/                       # 实验性原创金字塔光流 FrameGenerationEngine（隔离运行）
+├── native-gfx/                                 # :native-gfx 原生图形库（C++17 / NDK 27 / CMake 3.31）
+│   └── src/main/
+│       ├── cpp/
+│       │   ├── CMakeLists.txt                  # libsmoothnya_gfx.so 构建配置（零链接期 Vulkan 依赖）
+│       │   ├── gpu_probe.{h,cpp}               # 动态 dlopen Vulkan / HWUI 安全 EGL 探测与 GPU 缺陷识别
+│       │   ├── vulkan_pipeline.{h,cpp}         # Vulkan 1.1 Compute（3 帧环、PipelineCache、AHB LRU）
+│       │   ├── gles_pipeline.{h,cpp}           # OpenGL ES 3.2 自动降级（程序缓存、RGBA16F FBO 池）
+│       │   ├── sr_algorithms.{h,cpp}           # FSR 1.0 (EASU+RCAS)、CAS、Anime4K、Lanczos-2、Bicubic
+│       │   ├── sr_shaders.h                    # GLSL 450 Compute & ESSL 3.20 Fragment 着色器源码
+│       │   ├── ncnn_upscaler.{h,cpp}           # 基准门控轻量神经超分（可选链接 Tencent ncnn）
+│       │   ├── optical_flow_fg.{h,cpp}         # 原创 GPL-3.0 金字塔光流插帧与 Mali subgroup-16 规避
+│       │   └── smoothnya_gfx_jni.cpp           # JNI 桥接与崩溃/设备丢失自动降级保护
+│       └── java/com/hzlock/coloros/nativegfx/  # NativeGfxBridge / NativeNeuralSrBridge / NativeFrameGenBridge
+└── docs (*.md, THIRD_PARTY_NOTICES)            # 技术文档、兼容矩阵、安全模型、测试报告与合规声明
 ```
 
 ---
@@ -211,4 +227,4 @@ GitHub Actions 工作流（[`.github/workflows/build.yml`](.github/workflows/bui
 
 ## 开源协议
 
-本项目基于 **GNU General Public License v3.0 (GPL-3.0)** 协议开源，完整条款请参阅 [LICENSE](LICENSE)。
+本项目基于 **GNU General Public License v3.0 (GPL-3.0)** 协议开源，完整条款请参阅 [`LICENSE`](LICENSE)，第三方开源算法与规范归属请参阅 [`THIRD_PARTY_NOTICES`](THIRD_PARTY_NOTICES)。

@@ -14,7 +14,7 @@ permissions:
 
 jobs:
   build:
-    name: Build and Verify Universal APK
+    name: Test, Build and Verify Universal APK
     runs-on: ubuntu-latest
 
     steps:
@@ -27,20 +27,44 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Ensure Android SDK API 35 & Build-Tools 35.0.0
+      - name: Ensure Android SDK API 35, Build-Tools 35.0.0, NDK 27.3.13750724 & CMake 3.31.6
         run: |
           SDK_DIR="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
-          if [[ ! -d "$SDK_DIR/build-tools/35.0.0" || ! -f "$SDK_DIR/platforms/android-35/android.jar" ]]; then
+          PACKAGES=()
+          if [[ ! -f "$SDK_DIR/platforms/android-35/android.jar" ]]; then
+            PACKAGES+=("platforms;android-35")
+          fi
+          if [[ ! -d "$SDK_DIR/build-tools/35.0.0" ]]; then
+            PACKAGES+=("build-tools;35.0.0")
+          fi
+          if [[ ! -d "$SDK_DIR/ndk/27.3.13750724" ]]; then
+            PACKAGES+=("ndk;27.3.13750724")
+          fi
+          if [[ ! -d "$SDK_DIR/cmake/3.31.6" ]]; then
+            PACKAGES+=("cmake;3.31.6")
+          fi
+          if [[ ${#PACKAGES[@]} -gt 0 ]]; then
             yes | "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
-            "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"
+            "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" "${PACKAGES[@]}"
           fi
 
       - name: Repository hygiene audit
         run: |
-          if find . -maxdepth 4 \( -name '*.jar' -o -name '*.dex' -o -name '*.smali' -o -name 'oplus-services*' -o -name 'oplus-framework*' \) | grep -q .; then
-            echo "Forbidden binary or vendor artifact detected in repository!" >&2
+          FORBIDDEN="$(find . \
+            -path './.git' -prune -o \
+            -path './gradle/wrapper/gradle-wrapper.jar' -prune -o \
+            \( -name '*.jar' -o -name '*.dex' -o -name '*.smali' -o -iname 'Lossless.dll' -o -iname '*.dll' -o -name 'oplus-services*' -o -name 'oplus-framework*' \) \
+            -print)"
+          if [[ -n "$FORBIDDEN" ]]; then
+            echo "Forbidden binary or vendor artifact detected in repository:" >&2
+            printf '%s\n' "$FORBIDDEN" >&2
             exit 1
           fi
+
+      - name: Run unit tests across all modules
+        run: |
+          chmod +x ./gradlew
+          ./gradlew :core:testDebugUnitTest :native-gfx:testDebugUnitTest :app:testDebugUnitTest --no-daemon
 
       - name: Build and verify signed APK
         env:
@@ -88,7 +112,11 @@ jobs:
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
             TAG="${GITHUB_REF_NAME}"
           else
-            VER="$(grep -oP 'android:versionName="\K[^"]+' AndroidManifest.xml | head -n 1)"
+            VER="$(grep -oP 'versionName\s*=\s*"\K[^"]+' app/build.gradle.kts | head -n 1)"
+            if [[ -z "$VER" ]]; then
+              echo "Failed to parse versionName from app/build.gradle.kts" >&2
+              exit 1
+            fi
             TAG="v${VER}"
           fi
           SHA256="$(awk '{print $1}' SHA256SUMS.txt)"
@@ -96,22 +124,22 @@ jobs:
           printf '%s\n' \
             "## SmoothNya ${TAG}" \
             "" \
-            "面向基于 Oplus 显示调度框架设备的免 Root 全局高刷锁定与分应用刷新率调度工具（ColorOS / OxygenOS / realme UI）。" \
+            "面向 Android 9–17（API 28+）的免 Root 显示增强与跨厂商高刷调度平台（基于 GPL-3.0 开源）。" \
             "" \
             "### 下载与校验" \
-            "- 直接下载下方 \`SmoothNya-Universal.apk\` 安装即可（约 ${APK_KB} KB，固定签名支持覆盖更新，零第三方库、零联网权限）。" \
+            "- 直接下载下方 \`SmoothNya-Universal.apk\` 安装即可（约 ${APK_KB} KB，内置 \`arm64-v8a\` 与 \`armeabi-v7a\` 原生库，固定签名支持覆盖更新，零联网权限、零第三方统计或闭源 DLL）。" \
             "- SHA-256: \`${SHA256}\`" \
             "- 提交哈希: \`${GITHUB_SHA::7}\`" \
             "" \
             "### 适配状态（如实披露）" \
-            "- **实机已验证**：仅 **OPPO Find N6 卫星通信版（ColorOS 17.0.1 / Android 17）** 完成作者实机验证（120 / 90 / 60 Hz 与自动锁定、折叠屏内外屏切换同步、Shizuku 关闭 ADFR 3.0 硬件 1 Hz）。" \
-            "- **已知待验证 / 存在限制风险**：ColorOS 16 / 16.1（含同基线 OxygenOS 16 / realme UI 7.0）已补充多通道自适应升级与 Shizuku 兜底通道，但仍待实机反馈验证（不保证免权限通道必然生效）；ColorOS 11 / realme UI 2.0 仅理论兼容且无 ADFR 2.0 / 3.0。" \
-            "- **理论兼容（未经作者实机验证）**：ColorOS 12–15、OxygenOS 12–15、realme UI 3–6 等搭载完整 Oplus 显示框架的高刷机型；欢迎在应用内通过「关于 → 兼容性诊断信息」复制报告到 Issues 反馈实测结果。" \
-            "- **明确不支持或受硬件限制**：Android 10 及以下（minSdk 30）、OxygenOS 11、realme UI Go / S / T / R Edition；非 Oplus 设备仅提供 \`WRITE_SETTINGS\` 最佳努力回退且不保证生效；60 Hz 物理屏及 60 Hz 副屏无法突破硬件上限。" \
+            "- **实机已验证**：目前仅 **OPPO Find N6 卫星通信版（\`PLP120\`，ColorOS 17.0.1 / Android 17 / API 37）** 完成作者实机验证（Oplus 全局 \`120 / 90 / 60 Hz\` 与自动锁定、折叠屏内外屏切换同步、可选 Shizuku 关闭 ADFR 3.0 硬件 1 Hz、分应用规则、控制中心磁贴与省电联动）。" \
+            "- **部分支持 / 已知待验证**：**OPPO Find X8 Ultra（ColorOS 16.1 / API 36）** 在 \`v1.4.2\` 曾停留在 60 Hz；\`v1.4.3\`–\`v2.0.0\` 新增的多通道自适应升级与 ColorOS 16+ UID-2000 \`peak_refresh_rate=1\` 策略仍待真机复测验证；ColorOS 11 / realme UI 2.0 仅理论兼容且无 ADFR 2.0 / 3.0。" \
+            "- **已完成代码与单元测试 · 待真机验证**：其余 28 个厂商适配器、API 28–36 构建路径、8 级权限后端（含 Wireless ADB / 受限 Dhizuku / 默认关闭 Root）、7 级分辨率引擎（含 15 秒自动回滚）、Vulkan 1.1 / GLES 3.2 超分（FSR 1.0 / CAS / Anime4K）、实验性基准门控 NCNN 神经超分与原创金字塔光流插帧（默认关闭）。完整矩阵请参阅仓库中的 \`COMPATIBILITY.md\`。" \
+            "- **明确不支持或受硬件限制**：HarmonyOS NEXT 原生系统、Android 8.1 及以下（\`minSdk = 28\`）、OxygenOS 11 Oplus 通道、realme UI Go / S / T / R Edition Oplus 通道、受保护 DRM / \`FLAG_SECURE\` 内容捕获、物理 60 Hz 面板与 60 Hz 副屏突破上限，以及专有 \`Lossless.dll\`。" \
             "" \
-            "### 说明" \
-            "- 免权限锁帧目前仅在 OPPO Find N6（ColorOS 17.0.1）实机验证；可选 Shizuku 授权用于 ADFR 3.0 LTPO 面板防硬件 1 Hz 静态降帧，以及 ColorOS 16 等受限系统的兜底通道。" \
-            "- 本工具调用了 ColorOS / Oplus 未公开底层接口，后续系统 OTA 随时可能变更失效；强制锁高刷与禁用静态降帧会增加耗电与发热，请按需使用并自行承担风险。" \
+            "### 风险提示" \
+            "- 本工具部分通道依赖系统底层显示调度或图形接口，后续系统 OTA 随时可能变更失效；强制锁定高刷、禁用静态降帧、运行实时超分或实验性光流插帧均会增加耗电与发热，请按需使用并自行承担风险。" \
+            "- 欢迎在应用内复制脱敏诊断报告至 GitHub Issues 协助完善真机兼容数据。" \
             > release_notes.md
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" SmoothNya-Universal.apk SHA256SUMS.txt --clobber

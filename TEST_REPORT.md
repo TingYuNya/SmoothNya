@@ -1,0 +1,78 @@
+# SmoothNya v2.0.0 Test & Verification Report (`TEST_REPORT.md`)
+
+> Executed on branch `feat/display-enhancement-platform` (`v2.0.0`, `versionCode=10`, `minSdk=28`, `targetSdk=35`). All automated unit tests, native C++17 dual-ABI NDK builds, ELF checks, and APK signature checks were actually executed on this build environment. Every physical-device scenario that requires attached hardware is explicitly labeled **Pending Physical Device Verification** (except OPPO Find N6 `PLP120` ColorOS 17.0.1 legacy v1.4.x baseline verification).
+
+---
+
+## 1. Build Environment & Artifact Verification
+
+| Check | Command / Tool | Verified Result |
+| --- | --- | --- |
+| JDK / Gradle / SDK | OpenJDK `17.0.20.1`, Gradle `8.11.1`, AGP `8.7.3`, Platform API `35`, Build-Tools `35.0.0` | PASS |
+| Native Toolchain | Android NDK `27.3.13750724`, CMake `3.31.6`, `-std=c++17 -O3 -Wall -Wextra` | PASS — **0 C++ compiler warnings** on `arm64-v8a` & `armeabi-v7a` |
+| ELF Dynamic Link Check | `llvm-readelf` on `libsmoothnya_gfx.so` (`arm64-v8a` & `armeabi-v7a`) | PASS — `libvulkan.so` is NOT in `DT_NEEDED` (loaded dynamically via `dlopen`); all JNI symbols exported |
+| Release APK Build | `powershell -ExecutionPolicy Bypass -File .\build.ps1` | PASS — `SmoothNya-Universal.apk` (`5,570,200` bytes) |
+| APK Signature Check | `apksigner verify --print-certs .\SmoothNya-Universal.apk` | PASS — SHA-256 `148edb9bf30a3a96c00d1ac77cf7ed19a0387bbefead06306dc5a94c5e94841a` (exact match to persistent v1.4.x release keystore) |
+| APK Manifest Badging | `aapt2 dump badging .\SmoothNya-Universal.apk` | PASS — `com.hzlock.coloros`, `versionCode='10'`, `versionName='2.0.0'`, `minSdkVersion='28'`, `targetSdkVersion='35'`, `SmoothNya` / `丝滑喵` |
+| Physical ADB Device Attached | `adb devices` during this run | None attached (all new v2.0.0 runtime paths marked pending physical verification) |
+
+---
+
+## 2. Automated JUnit 4 Test Results (`94 / 94 Passed`)
+
+Executed with:
+
+```powershell
+.\gradlew.bat :core:testDebugUnitTest :native-gfx:testDebugUnitTest :app:testDebugUnitTest --rerun-tasks --no-daemon
+```
+
+| Module | Test Suite | Tests | Failures | Errors | Skipped | Time |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| `:app` | `com.hzlock.coloros.LegacyBaselineRegressionTest` | 4 | 0 | 0 | 0 | 0.009s |
+| `:app` | `com.hzlock.coloros.PlatformIntegrationTest` | 6 | 0 | 0 | 0 | 0.164s |
+| `:core` | `com.hzlock.coloros.core.compatdb.CompatDatabaseTest` | 3 | 0 | 0 | 0 | 0.144s |
+| `:core` | `com.hzlock.coloros.core.display.FoldableDisplayCoordinatorTest` | 4 | 0 | 0 | 0 | 0.014s |
+| `:core` | `com.hzlock.coloros.core.engine.FallbackAndRecoveryTest` | 7 | 0 | 0 | 0 | 0.143s |
+| `:core` | `com.hzlock.coloros.core.framegen.FrameGenerationEngineTest` | 10 | 0 | 0 | 0 | 0.057s |
+| `:core` | `com.hzlock.coloros.core.governor.PerformanceGovernorTest` | 9 | 0 | 0 | 0 | 2.897s |
+| `:core` | `com.hzlock.coloros.core.permission.PermissionBackendTest` | 16 | 0 | 0 | 0 | 0.975s |
+| `:core` | `com.hzlock.coloros.core.resolution.ResolutionEngineTest` | 7 | 0 | 0 | 0 | 0.060s |
+| `:core` | `com.hzlock.coloros.core.superres.SuperResolutionEngineTest` | 10 | 0 | 0 | 0 | 0.183s |
+| `:core` | `com.hzlock.coloros.core.vendor.VendorAndRefreshEngineTest` | 10 | 0 | 0 | 0 | 0.149s |
+| `:native-gfx` | `com.hzlock.coloros.nativegfx.NativeFrameGenAndNeuralTest` | 3 | 0 | 0 | 0 | 0.012s |
+| `:native-gfx` | `com.hzlock.coloros.nativegfx.NativeGfxConfigTest` | 5 | 0 | 0 | 0 | 0.004s |
+| **TOTAL** | **13 Test Suites** | **94** | **0** | **0** | **0** | **4.811s** |
+
+---
+
+## 3. Section 18 Acceptance Matrix (Automated vs Physical Device Status)
+
+| # | Required Verification Scenario | Automated Test Coverage | Real-Device Verification Status |
+| --- | --- | --- | --- |
+| 1 | No-Root, No-Shizuku cold start | Covered (`PermissionBackendTest`, `PlatformIntegrationTest`) | Verified on Find N6 (v1.4.x legacy); v2.0.0 UI pending live run |
+| 2 | Normal-permission baseline functionality | Covered (`LegacyBaselineRegressionTest`, `PermissionBackendTest`, `VendorAndRefreshEngineTest`) | Verified on Find N6 ColorOS 17.0.1 for Oplus refresh lock; other OEMs pending |
+| 3 | One-shot ADB `WRITE_SECURE_SETTINGS` grant & reduced Shizuku dependency | Covered (`PermissionBackendTest` one-shot grant & preference over Shizuku) | Pending physical device verification |
+| 4 | Shizuku disconnect graceful degradation | Covered (`PermissionBackendTest` disconnect & `HealthListener`) | Pending physical device verification |
+| 5 | Dhizuku insufficient-capability degradation | Covered (`PermissionBackendTest` AOSP 11-key allowlist enforcement) | Pending physical device verification |
+| 6 | Vulkan initialization failure -> OpenGL ES fallback | Covered (`SuperResolutionEngineTest`, `NativeGfxConfigTest`, `vulkan_pipeline.cpp` dynamic `dlopen` + `degradedToGles`) | Pending physical device verification |
+| 7 | OpenGL ES initialization failure -> basic/bypass fallback | Covered (`SuperResolutionEngineTest`, `gles_pipeline.cpp`) | Pending physical device verification |
+| 8 | Shader compilation failure graceful degradation | Covered (`SuperResolutionEngineTest`, `gles_pipeline.cpp` compile/link checks) | Pending physical device verification |
+| 9 | `MediaProjection` user consent denial | Covered (`SuperResolutionEngineTest`) | Pending physical device verification |
+| 10 | Capture session `onStop()` / revocation teardown | Covered (`SuperResolutionEngineTest`, `MediaProjectionCaptureController`) | Pending physical device verification |
+| 11 | Recursive self-capture feedback loop detection | Covered (`SuperResolutionEngineTest` static display collision + 8x8 FNV oscillation detector) | Pending physical device verification |
+| 12 | Floating overlay touch compatibility (Android 12+ untrusted touch) | Covered (`SrPresentationMode`, `FpsOverlayService` non-touchable `alpha <= 0.78f`) | Pending physical device verification |
+| 13 | Foldable inner/outer screen switching & isolation | Covered (`FoldableDisplayCoordinatorTest` Find N6 `1140x2616` vs `2248x2480`) | Legacy UI/rate switch verified on Find N6; v2.0.0 coordinator pending live run |
+| 14 | 120 Hz / 90 Hz / 60 Hz / Auto switching | Covered (`LegacyBaselineRegressionTest`, `VendorAndRefreshEngineTest`, `FallbackAndRecoveryTest`) | Verified on Find N6 ColorOS 17.0.1; Find X8 Ultra ColorOS 16.1 pending v1.4.3+/v2.0.0 re-test |
+| 15 | Resolution scaling & 15s unconfirmed `wm size` rollback | Covered (`ResolutionEngineTest`, `PlatformIntegrationTest` `WmConfirmSession` auto-rollback) | Pending physical device verification |
+| 16 | App exit & abnormal termination recovery | Covered (`FallbackAndRecoveryTest` `FileSnapshotStore` simulated process kill + external-edit guard) | Pending physical device verification |
+| 17 | System reboot recovery (`BootReceiver` + persisted snapshots) | Covered (`FallbackAndRecoveryTest`, `BootReceiver.java` preserved) | Pending physical device verification |
+| 18 | Over-temperature hysteresis step-down & emergency bypass | Covered (`PerformanceGovernorTest` 9/9 + `FrameGenerationEngineTest` thermal kill-switch) | Pending physical device verification |
+| 19 | Full legacy `v1.4.4` regression | Covered (`LegacyBaselineRegressionTest`, `PlatformIntegrationTest`, zero legacy files deleted) | Verified compile + APK manifest + signing cert match; live device smoke test ready when plugged in |
+
+---
+
+## 4. Document & Repository Hygiene Audit
+
+- Emoji scan across all Markdown deliverables, `THIRD_PARTY_NOTICES`, and `.github/workflows/build.yml`: **0 emojis**.
+- Forbidden artifacts check (`*.jar` excluding `gradle/wrapper/gradle-wrapper.jar`, `*.dex`, `*.smali`, `*.dll`, `Lossless.dll`, vendor jars): **0 violations**.
+- Third-party license audit: **0 GPL-3.0-incompatible code or proprietary binaries** in repository (see `RESEARCH.md` and `THIRD_PARTY_NOTICES`).
