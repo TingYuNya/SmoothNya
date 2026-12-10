@@ -38,13 +38,24 @@ import android.view.Window;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import com.hzlock.coloros.ui.DeviceCompatActivity;
+import com.hzlock.coloros.ui.DiagnosticsCenterActivity;
+import com.hzlock.coloros.ui.DisplayStudioActivity;
+import com.hzlock.coloros.ui.FpsOverlayService;
+import com.hzlock.coloros.ui.HyperUiKit;
+import com.hzlock.coloros.ui.PermissionBackendsActivity;
+import com.hzlock.coloros.ui.PlatformRuntime;
+
 import java.util.Arrays;
+import java.util.EnumMap;
+import java.util.Map;
 
 public class MainActivity extends Activity {
 
@@ -76,6 +87,7 @@ public class MainActivity extends Activity {
     private LinearLayout secHero;
     private LinearLayout secModes;
     private LinearLayout secStrategy;
+    private LinearLayout secPlatform;
     private LinearLayout secAuto;
     private LinearLayout secAbout;
     private TextView tvTip;
@@ -111,6 +123,14 @@ public class MainActivity extends Activity {
     private HyperSwitch swPowerSaveDisable;
     private HyperSwitch swTileCycle;
     private HyperSwitch swBootRestore;
+    private HyperSwitch swFpsOverlay;
+
+    // SmoothNya v2.0.0 platform section live readout handles
+    private TextView tvPlatformLiveState;
+    private TextView tvPlatformStudioHint;
+    private TextView tvPlatformBackendsHint;
+    private final Map<PlatformRuntime.EnhancementPreset, TextView> platformPresetChips =
+            new EnumMap<>(PlatformRuntime.EnhancementPreset.class);
 
     // Xiaomi HyperOS 2 System Settings Palette
     private boolean darkMode;
@@ -233,6 +253,7 @@ public class MainActivity extends Activity {
         syncControlsFromPrefs();
         updateShizukuRowStatus();
         updateAppRulesRowStatus();
+        updatePlatformSectionStatus();
         updateLiveDisplayReadout();
 
         applyResponsiveLayout(initW, false);
@@ -240,7 +261,7 @@ public class MainActivity extends Activity {
         if (playEntrance && !initialEntrancePlayed) {
             initialEntrancePlayed = true;
             MotionKit.animateInitialEntrance(
-                    new View[]{pageHeaderBlock, secHero, secModes, secStrategy, secAuto, secAbout},
+                    new View[]{pageHeaderBlock, secHero, secModes, secStrategy, secPlatform, secAuto, secAbout},
                     this);
         }
     }
@@ -264,6 +285,7 @@ public class MainActivity extends Activity {
         syncControlsFromPrefs();
         updateShizukuRowStatus();
         updateAppRulesRowStatus();
+        updatePlatformSectionStatus();
         updateLiveDisplayReadout();
         if (rootView != null && rootView.getWidth() > 0) {
             applyResponsiveLayout(rootView.getWidth(), false);
@@ -649,10 +671,11 @@ public class MainActivity extends Activity {
 
         contentContainer.addView(paneRow);
 
-        // Build all 6 self-contained section blocks
+        // Build all self-contained section blocks
         buildSectionHero();
         buildSectionModes();
         buildSectionStrategy();
+        buildSectionPlatform();
         buildSectionAuto();
         buildSectionAbout();
 
@@ -903,6 +926,200 @@ public class MainActivity extends Activity {
         overridePendingTransition(R.anim.hyper_slide_in_right, R.anim.hyper_slide_out_left);
     }
 
+    private void buildSectionPlatform() {
+        secPlatform = new LinearLayout(this);
+        secPlatform.setOrientation(LinearLayout.VERTICAL);
+        secPlatform.addView(createSectionHeader("显示增强引擎"));
+
+        LinearLayout platformCard = createHyperCard();
+        HyperUiKit.Palette uiPalette = HyperUiKit.Palette.from(this);
+        PlatformRuntime rt = PlatformRuntime.getInstance(this);
+
+        // Actual active backend + active algorithm live status line & quick preset chips
+        LinearLayout headerWrap = new LinearLayout(this);
+        headerWrap.setOrientation(LinearLayout.VERTICAL);
+        headerWrap.setPadding(dp(16), dp(14), dp(16), dp(12));
+
+        tvPlatformLiveState = new TextView(this);
+        tvPlatformLiveState.setTextSize(12.5f);
+        tvPlatformLiveState.setLineSpacing(dpf(2), 1f);
+        tvPlatformLiveState.setTextColor(colorInfoText);
+        tvPlatformLiveState.setBackground(roundBg(colorInfoBg, 12, 0f, 0));
+        tvPlatformLiveState.setPadding(dp(11), dp(8), dp(11), dp(8));
+        headerWrap.addView(tvPlatformLiveState);
+
+        HorizontalScrollView chipScroll = new HorizontalScrollView(this);
+        chipScroll.setHorizontalScrollBarEnabled(false);
+        LinearLayout.LayoutParams csLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        csLp.topMargin = dp(10);
+        chipScroll.setLayoutParams(csLp);
+
+        LinearLayout chipRow = new LinearLayout(this);
+        chipRow.setOrientation(LinearLayout.HORIZONTAL);
+        platformPresetChips.clear();
+        PlatformRuntime.EnhancementPreset currentPreset = rt.getRequestedPreset();
+        for (PlatformRuntime.EnhancementPreset preset : PlatformRuntime.EnhancementPreset.values()) {
+            TextView chip = HyperUiKit.createChip(this, uiPalette, preset.shortLabel, preset == currentPreset, v -> {
+                rt.applyEnhancementPreset(this, preset);
+                updatePlatformSectionStatus();
+                Toast.makeText(this, "已切换增强预设：" + preset.displayName, Toast.LENGTH_SHORT).show();
+            });
+            LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            cLp.rightMargin = dp(7);
+            chipRow.addView(chip, cLp);
+            platformPresetChips.put(preset, chip);
+        }
+        chipScroll.addView(chipRow);
+        headerWrap.addView(chipScroll);
+        platformCard.addView(headerWrap);
+        platformCard.addView(createHairlineDivider(18));
+
+        View studioRow = createHyperChevronRow(
+                "显示增强工作室（分辨率 · FSR超分 · 插帧）",
+                "7 级分辨率控制、免 Root FSR 1.0/CAS/Anime4K 超分、基准测试与实验性光流插帧",
+                "进入",
+                v -> {
+                    v.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK);
+                    HyperUiKit.launchSubActivity(this, DisplayStudioActivity.class);
+                },
+                false, false);
+        tvPlatformStudioHint = (TextView) studioRow.getTag();
+        platformCard.addView(studioRow);
+        platformCard.addView(createHairlineDivider(18));
+
+        View backendsRow = createHyperChevronRow(
+                "权限后端管理（8 后端 · 无线ADB · 一次性授权）",
+                "按优先级管理 8 级权限通道、无线 ADB 配对、一次性持久授权与显式 Root 开关",
+                "管理",
+                v -> {
+                    v.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK);
+                    HyperUiKit.launchSubActivity(this, PermissionBackendsActivity.class);
+                },
+                false, false);
+        tvPlatformBackendsHint = (TextView) backendsRow.getTag();
+        platformCard.addView(backendsRow);
+        platformCard.addView(createHairlineDivider(18));
+
+        platformCard.addView(createHyperChevronRow(
+                "设备兼容与 GPU 能力画像",
+                "查看厂商适配器、LTPO/VRR/ARR、折叠屏姿态、Vulkan/GLES 能力与签名兼容库",
+                "查看",
+                v -> {
+                    v.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK);
+                    HyperUiKit.launchSubActivity(this, DeviceCompatActivity.class);
+                },
+                false, false));
+        platformCard.addView(createHairlineDivider(18));
+
+        platformCard.addView(createHyperChevronRow(
+                "诊断与安全恢复中心",
+                "实时 16 项性能热控遥测、降级日志、系统快照记录与完整零隐私报告",
+                "诊断",
+                v -> {
+                    v.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK);
+                    HyperUiKit.launchSubActivity(this, DiagnosticsCenterActivity.class);
+                },
+                false, false));
+        platformCard.addView(createHairlineDivider(18));
+
+        swFpsOverlay = new HyperSwitch(this);
+        swFpsOverlay.setTheme(darkMode, colorAccent);
+        swFpsOverlay.setChecked(FpsOverlayService.isRunning(), false);
+        swFpsOverlay.setOnCheckedChangeListener((sw, isChecked) -> onFpsOverlayToggled(isChecked));
+        platformCard.addView(createHyperSwitchRow(
+                "实时 FPS 悬浮窗",
+                "轻量化防触摸拦截悬浮胶囊：显示实时 Hz、帧时间/FPS（不可读显示 N/A）与温控状态",
+                swFpsOverlay,
+                false, false));
+        platformCard.addView(createHairlineDivider(18));
+
+        // Compact two-button safety bar: One-Tap Restore Default + Emergency Stop
+        LinearLayout safetyBar = new LinearLayout(this);
+        safetyBar.setOrientation(LinearLayout.HORIZONTAL);
+        safetyBar.setPadding(dp(16), dp(12), dp(16), dp(14));
+
+        TextView btnRestore = HyperUiKit.createActionButton(
+                this, uiPalette, "一键恢复默认", colorAccent, colorAccentSoft, 0,
+                v -> {
+                    PlatformRuntime.SafetyActionReport rep = rt.restoreAllDefaults(this);
+                    syncControlsFromPrefs();
+                    updatePlatformSectionStatus();
+                    updateLiveDisplayReadout();
+                    Toast.makeText(this, rep.summary, Toast.LENGTH_LONG).show();
+                });
+        safetyBar.addView(btnRestore, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.1f));
+
+        TextView btnEmergency = HyperUiKit.createActionButton(
+                this, uiPalette, "紧急停止", uiPalette.red, uiPalette.redSoft, uiPalette.red,
+                v -> {
+                    PlatformRuntime.SafetyActionReport rep = rt.emergencyStop(this);
+                    syncControlsFromPrefs();
+                    updatePlatformSectionStatus();
+                    updateLiveDisplayReadout();
+                    Toast.makeText(this, rep.summary, Toast.LENGTH_LONG).show();
+                });
+        LinearLayout.LayoutParams emLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.9f);
+        emLp.leftMargin = dp(10);
+        safetyBar.addView(btnEmergency, emLp);
+
+        platformCard.addView(safetyBar);
+        secPlatform.addView(platformCard, cardMargin(0, 14));
+    }
+
+    private void onFpsOverlayToggled(boolean enable) {
+        if (enable) {
+            if (!Settings.canDrawOverlays(this)) {
+                swFpsOverlay.setOnCheckedChangeListener(null);
+                swFpsOverlay.setChecked(false, true);
+                swFpsOverlay.setOnCheckedChangeListener((sw, isChecked) -> onFpsOverlayToggled(isChecked));
+                try {
+                    Intent intent = new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                            Uri.parse("package:" + getPackageName()));
+                    startActivity(intent);
+                    Toast.makeText(this, "请先授予「显示在其他应用的上层」权限，再返回开启悬浮窗", Toast.LENGTH_LONG).show();
+                } catch (Throwable t) {
+                    Toast.makeText(this, "请前往系统设置授予悬浮窗权限", Toast.LENGTH_LONG).show();
+                }
+                return;
+            }
+            boolean started = FpsOverlayService.start(this);
+            if (!started) {
+                swFpsOverlay.setOnCheckedChangeListener(null);
+                swFpsOverlay.setChecked(false, true);
+                swFpsOverlay.setOnCheckedChangeListener((sw, isChecked) -> onFpsOverlayToggled(isChecked));
+                Toast.makeText(this, "悬浮窗启动失败", Toast.LENGTH_SHORT).show();
+            }
+        } else {
+            FpsOverlayService.stop(this);
+        }
+    }
+
+    private void updatePlatformSectionStatus() {
+        if (tvPlatformLiveState == null) return;
+        try {
+            PlatformRuntime rt = PlatformRuntime.getInstance(this);
+            PlatformRuntime.EffectiveRuntimeState eff = rt.getEffectiveRuntimeState();
+            tvPlatformLiveState.setText("请求：" + eff.requestedPreset.displayName + " ｜ " + eff.conciseBannerText);
+            if (tvPlatformStudioHint != null) {
+                tvPlatformStudioHint.setText(eff.srState.isActive() ? "超分运行中" : "进入");
+            }
+            if (tvPlatformBackendsHint != null) {
+                tvPlatformBackendsHint.setText(eff.activeBackendLabel);
+            }
+            HyperUiKit.Palette uiPalette = HyperUiKit.Palette.from(this);
+            for (Map.Entry<PlatformRuntime.EnhancementPreset, TextView> e : platformPresetChips.entrySet()) {
+                HyperUiKit.styleChip(this, uiPalette, e.getValue(), e.getKey() == eff.requestedPreset);
+            }
+            if (swFpsOverlay != null && swFpsOverlay.isChecked() != FpsOverlayService.isRunning()) {
+                swFpsOverlay.setOnCheckedChangeListener(null);
+                swFpsOverlay.setChecked(FpsOverlayService.isRunning(), false);
+                swFpsOverlay.setOnCheckedChangeListener((sw, isChecked) -> onFpsOverlayToggled(isChecked));
+            }
+        } catch (Throwable ignored) {}
+    }
+
     private void buildSectionAuto() {
         secAuto = new LinearLayout(this);
         secAuto.setOrientation(LinearLayout.VERTICAL);
@@ -1057,6 +1274,7 @@ public class MainActivity extends Activity {
         detachFromParent(secHero);
         detachFromParent(secModes);
         detachFromParent(secStrategy);
+        detachFromParent(secPlatform);
         detachFromParent(secAuto);
         detachFromParent(secAbout);
         detachFromParent(tvTip);
@@ -1072,8 +1290,9 @@ public class MainActivity extends Activity {
             leftPane.addView(secModes);
             leftPane.addView(secAbout);
 
-            // Right pane: Lock Strategy + Control Center & Automation + Footer Caption
+            // Right pane: Lock Strategy + Display Enhancement Platform + Control Center & Automation + Footer Caption
             rightPane.addView(secStrategy);
+            rightPane.addView(secPlatform);
             rightPane.addView(secAuto);
             rightPane.addView(tvTip);
         } else {
@@ -1081,6 +1300,7 @@ public class MainActivity extends Activity {
             leftPane.addView(secHero);
             leftPane.addView(secModes);
             leftPane.addView(secStrategy);
+            leftPane.addView(secPlatform);
             leftPane.addView(secAuto);
             leftPane.addView(secAbout);
             leftPane.addView(tvTip);
@@ -1544,7 +1764,7 @@ public class MainActivity extends Activity {
         tvK.setTextColor(colorTextPrimary);
         row.addView(tvK, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        String ver = "1.4.4";
+        String ver = "2.0.0";
         try {
             ver = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
         } catch (Throwable ignored) {}
@@ -2038,6 +2258,7 @@ public class MainActivity extends Activity {
         String powerTag = RefreshController.isPowerSaveActive(this) ? " · 省电中" : "";
         tvServiceVal.setText(RefreshController.getEngineLabel(this) + " · " + adfrTag + powerTag);
         updateShizukuRowStatus();
+        updatePlatformSectionStatus();
     }
 
     private void requestAddQsTile() {

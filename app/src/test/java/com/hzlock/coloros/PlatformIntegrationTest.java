@@ -1,0 +1,367 @@
+package com.hzlock.coloros;
+
+import com.hzlock.coloros.core.compatdb.CompatDatabase;
+import com.hzlock.coloros.core.compatdb.CompatDbSignatureVerifier;
+import com.hzlock.coloros.core.engine.DeviceCapabilities;
+import com.hzlock.coloros.core.engine.VerificationStatus;
+import com.hzlock.coloros.core.framegen.FrameGenConfig;
+import com.hzlock.coloros.core.framegen.FrameGenState;
+import com.hzlock.coloros.core.framegen.FrameGenerationEngine;
+import com.hzlock.coloros.core.governor.GovernorPolicy;
+import com.hzlock.coloros.core.governor.GovernorTier;
+import com.hzlock.coloros.core.governor.PerformanceGovernor;
+import com.hzlock.coloros.core.permission.BackendId;
+import com.hzlock.coloros.core.permission.BackendManager;
+import com.hzlock.coloros.core.permission.BackendReport;
+import com.hzlock.coloros.core.permission.BackendState;
+import com.hzlock.coloros.core.recovery.FileSnapshotStore;
+import com.hzlock.coloros.core.recovery.SnapshotValue;
+import com.hzlock.coloros.core.recovery.StateAccess;
+import com.hzlock.coloros.core.resolution.ResolutionEngine;
+import com.hzlock.coloros.core.resolution.ResolutionPlan;
+import com.hzlock.coloros.core.resolution.ResolutionRequest;
+import com.hzlock.coloros.core.resolution.ResolutionTier;
+import com.hzlock.coloros.core.resolution.WmConfirmSession;
+import com.hzlock.coloros.core.superres.SrAlgorithm;
+import com.hzlock.coloros.core.superres.SrConfig;
+import com.hzlock.coloros.core.superres.SrPresentationMode;
+import com.hzlock.coloros.core.superres.SrState;
+import com.hzlock.coloros.core.superres.SuperResolutionEngine;
+import com.hzlock.coloros.core.vendor.DeviceIdentity;
+import com.hzlock.coloros.core.vendor.VendorId;
+import com.hzlock.coloros.core.vendor.VendorRegistry;
+import com.hzlock.coloros.ui.DeviceCompatActivity;
+import com.hzlock.coloros.ui.DiagnosticsCenterActivity;
+import com.hzlock.coloros.ui.DisplayStudioActivity;
+import com.hzlock.coloros.ui.FpsOverlayService;
+import com.hzlock.coloros.ui.HyperUiKit;
+import com.hzlock.coloros.ui.MediaProjectionCaptureService;
+import com.hzlock.coloros.ui.PermissionBackendsActivity;
+import com.hzlock.coloros.ui.PlatformRuntime;
+
+import org.junit.Rule;
+import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
+
+import java.io.File;
+import java.io.FileInputStream;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicLong;
+
+import static org.junit.Assert.*;
+
+/**
+ * End-to-end JUnit 4 integration test suite verifying SmoothNya v2.0.0 {@link PlatformRuntime}
+ * wiring, preset truthfulness, 8-backend permission manager, 29-vendor registry, signed
+ * {@code compat_db_v1.json} matching, One-Tap Restore & Emergency Stop safety rollbacks,
+ * and complete preservation of v1.4.4 legacy classes.
+ */
+public class PlatformIntegrationTest {
+
+    @Rule
+    public TemporaryFolder tempFolder = new TemporaryFolder();
+
+    private static final class MapStateBackend implements StateAccess.StateReader, StateAccess.StateWriter {
+        final Map<String, String> values = new LinkedHashMap<>();
+
+        private String keyOf(String scope, String ns, String key) {
+            return scope + "|" + ns + "|" + key;
+        }
+
+        void putRaw(String scope, String ns, String key, String value) {
+            values.put(keyOf(scope, ns, key), value);
+        }
+
+        String getRaw(String scope, String ns, String key) {
+            return values.get(keyOf(scope, ns, key));
+        }
+
+        @Override
+        public StateAccess.LiveState read(String scope, String namespace, String key) {
+            String k = keyOf(scope, namespace, key);
+            return values.containsKey(k)
+                    ? StateAccess.LiveState.present(values.get(k))
+                    : StateAccess.LiveState.absent();
+        }
+
+        @Override
+        public StateAccess.WriteResult write(String scope, String namespace, String key, String value) {
+            values.put(keyOf(scope, namespace, key), value);
+            return StateAccess.WriteResult.ok();
+        }
+
+        @Override
+        public StateAccess.WriteResult delete(String scope, String namespace, String key) {
+            values.remove(keyOf(scope, namespace, key));
+            return StateAccess.WriteResult.ok();
+        }
+    }
+
+    private PlatformRuntime createRuntime(MapStateBackend state, CompatDatabase db) throws Exception {
+        File snapFile = new File(tempFolder.newFolder(), PlatformRuntime.SNAPSHOT_FILE_NAME);
+        BackendManager bm = new BackendManager();
+        VendorRegistry vr = new VendorRegistry();
+        SuperResolutionEngine sr = SuperResolutionEngine.builder().build();
+        FrameGenerationEngine fg = FrameGenerationEngine.builder().initialDisplayHz(120.0).build();
+        PerformanceGovernor gov = new PerformanceGovernor(GovernorPolicy.defaults());
+        return PlatformRuntime.createForTest(
+                bm,
+                vr,
+                new FileSnapshotStore(snapFile),
+                state,
+                state,
+                db,
+                null,
+                displayId -> 120.0f,
+                sr,
+                fg,
+                gov);
+    }
+
+    private CompatDatabase loadBaselineCompatDb() throws Exception {
+        File assetFile = new File("../core/src/main/assets/compat_db_v1.json");
+        if (!assetFile.exists()) {
+            assetFile = new File("core/src/main/assets/compat_db_v1.json");
+        }
+        assertTrue("Expected core/src/main/assets/compat_db_v1.json to exist", assetFile.exists());
+        try (FileInputStream fis = new FileInputStream(assetFile)) {
+            return CompatDatabase.fromStream(fis);
+        }
+    }
+
+    @Test
+    public void enhancementPresetMappingAndTruthfulEffectiveState() throws Exception {
+        MapStateBackend state = new MapStateBackend();
+        PlatformRuntime rt = createRuntime(state, loadBaselineCompatDb());
+
+        // All 7 presets must map cleanly without silently enabling experimental FrameGen
+        for (PlatformRuntime.EnhancementPreset preset : PlatformRuntime.EnhancementPreset.values()) {
+            PlatformRuntime.EffectiveRuntimeState eff = rt.applyEnhancementPreset(null, preset);
+            assertEquals(preset, eff.requestedPreset);
+            assertNotNull(eff.activeBackendId);
+            assertNotNull(eff.activeSrAlgorithm);
+            assertNotNull(eff.governorTier);
+            assertFalse("Banner must never be empty", eff.conciseBannerText.isEmpty());
+            // Experimental FrameGen must NEVER be silently enabled by preset switching alone
+            assertEquals(FrameGenState.IDLE, eff.frameGenState);
+        }
+
+        // Verify specific preset SR algorithm recommendations
+        rt.applyEnhancementPreset(null, PlatformRuntime.EnhancementPreset.PERFORMANCE);
+        assertEquals(SrAlgorithm.AMD_CAS, rt.getDesiredSrConfig().getAlgorithm());
+
+        rt.applyEnhancementPreset(null, PlatformRuntime.EnhancementPreset.QUALITY);
+        assertEquals(SrAlgorithm.AMD_FSR1, rt.getDesiredSrConfig().getAlgorithm());
+
+        rt.applyEnhancementPreset(null, PlatformRuntime.EnhancementPreset.REFRESH_ONLY);
+        assertEquals(SrAlgorithm.NATIVE_BYPASS, rt.getDesiredSrConfig().getAlgorithm());
+    }
+
+    @Test
+    public void backendManagerVendorRegistryAndCompatDbWiring() throws Exception {
+        MapStateBackend state = new MapStateBackend();
+        CompatDatabase db = loadBaselineCompatDb();
+        PlatformRuntime rt = createRuntime(state, db);
+
+        // 1. All 8 permission backends registered, Root disabled by default
+        BackendManager bm = rt.getBackendManager();
+        List<BackendReport> reports = bm.getReports();
+        assertEquals(8, reports.size());
+        assertFalse("Root MUST be disabled by default", bm.isRootOptIn());
+        assertFalse(bm.isBackendEnabled(BackendId.ROOT));
+        BackendReport rootReport = reports.stream()
+                .filter(r -> r.getId() == BackendId.ROOT)
+                .findFirst()
+                .orElseThrow();
+        assertEquals(BackendState.DISABLED_BY_USER, rootReport.getState());
+
+        // 2. VendorRegistry resolves OPPO Find N6 (PLP120, ColorOS 17) & rejects HarmonyOS NEXT
+        VendorRegistry vr = rt.getVendorRegistry();
+        assertEquals(29, vr.size());
+
+        DeviceIdentity findN6 = DeviceIdentity.builder()
+                .manufacturer("OPPO")
+                .brand("OPPO")
+                .model("PLP120")
+                .device("OP5D5BL1")
+                .sdkInt(37)
+                .romProperty(DeviceIdentity.PROP_OPLUS_ROM, "V17.0.1")
+                .addService("oplusscreenmode", "com.oplus.screenmode.IOplusScreenMode")
+                .addService("oplus_vrr_service", "vendor.oplus.hardware.display.vrr")
+                .build();
+        VendorRegistry.VendorResolution n6Res = vr.resolve(findN6);
+        assertFalse(n6Res.isUnsupported());
+        assertEquals(VendorId.OPPO_COLOROS, n6Res.getVendorId());
+        assertEquals(VerificationStatus.VERIFIED, n6Res.getVerificationStatus());
+
+        DeviceIdentity harmonyNext = DeviceIdentity.builder()
+                .manufacturer("HUAWEI")
+                .brand("HUAWEI")
+                .model("ALN-AL00")
+                .sdkInt(35)
+                .romProperty(DeviceIdentity.PROP_HARMONY_NEXT, "5.0")
+                .build();
+        VendorRegistry.VendorResolution hmRes = vr.resolve(harmonyNext);
+        assertTrue(hmRes.isUnsupported());
+        assertEquals(VerificationStatus.UNSUPPORTED, hmRes.getVerificationStatus());
+
+        // 3. CompatDatabase loads compat_db_v1.json and matches Find N6 entry truthfully
+        assertTrue("compat_db_v1.json should contain baseline entries", db.size() >= 10);
+        DeviceCapabilities n6Caps = DeviceCapabilities.builder()
+                .manufacturer("OPPO")
+                .brand("OPPO")
+                .model("PLP120")
+                .romFamily("ColorOS")
+                .romVersion("17.0.1")
+                .apiLevel(37)
+                .build();
+        CompatDatabase.MatchResult match = db.match(n6Caps);
+        assertTrue(match.isMatched());
+        assertEquals("oppo_find_n6_plp120_cos17", match.getEntry().getId());
+        assertEquals(VerificationStatus.VERIFIED, match.getEntry().getStatus());
+
+        // 4. Remote data-only validator rejects executable fields
+        CompatDbSignatureVerifier.VerificationResult badPayload =
+                rt.getSignatureVerifier().validateSafeRemotePayload(
+                        "{\"schemaVersion\":1,\"entries\":[{\"id\":\"x\",\"shell\":\"rm -rf /\"}]}");
+        assertFalse(badPayload.isValid());
+    }
+
+    @Test
+    public void restoreDefaultsRollsBackSnapshotsAndStopsPipelines() throws Exception {
+        MapStateBackend state = new MapStateBackend();
+        state.putRaw(SnapshotValue.SCOPE_GLOBAL, "system", "peak_refresh_rate", "60.0");
+
+        PlatformRuntime rt = createRuntime(state, loadBaselineCompatDb());
+
+        // Capture pre-mutation snapshot & simulate applied setting change
+        rt.getSnapshotManager().captureBeforeWrite(
+                SnapshotValue.SCOPE_GLOBAL, "system", "peak_refresh_rate", "120.0");
+        rt.getSnapshotManager().captureBeforeWrite(
+                SnapshotValue.SCOPE_GLOBAL, "secure", "custom_absent_key", "1");
+        state.putRaw(SnapshotValue.SCOPE_GLOBAL, "system", "peak_refresh_rate", "120.0");
+        state.putRaw(SnapshotValue.SCOPE_GLOBAL, "secure", "custom_absent_key", "1");
+        assertEquals(2, rt.getSnapshotManager().size());
+
+        // Start SR bypass session & explicit opt-in experimental FrameGen
+        rt.startSuperResolution(SrConfig.builder()
+                .algorithm(SrAlgorithm.NATIVE_BYPASS)
+                .presentationMode(SrPresentationMode.NATIVE_BYPASS)
+                .build());
+        rt.getFrameGenerationEngine().start(FrameGenConfig.builder().enabled(true).build());
+        assertEquals(FrameGenState.RUNNING, rt.getFrameGenerationEngine().getState());
+        rt.applyEnhancementPreset(null, PlatformRuntime.EnhancementPreset.QUALITY);
+
+        // Execute One-Tap Restore Default
+        PlatformRuntime.SafetyActionReport report = rt.restoreAllDefaults(null);
+        assertFalse(report.emergencyStop);
+        assertTrue(report.ok);
+        assertEquals(2, report.recoveryReport.getRestoredCount());
+        assertEquals("60.0", state.getRaw(SnapshotValue.SCOPE_GLOBAL, "system", "peak_refresh_rate"));
+        assertNull("Previously absent key must be deleted on restore",
+                state.getRaw(SnapshotValue.SCOPE_GLOBAL, "secure", "custom_absent_key"));
+        assertEquals(0, rt.getSnapshotManager().size());
+        assertEquals(SrState.STOPPED, rt.getSuperResolutionEngine().getState());
+        assertEquals(FrameGenState.IDLE, rt.getFrameGenerationEngine().getState());
+        assertEquals(GovernorTier.FULL_ENHANCED, rt.getPerformanceGovernor().getCurrentTier());
+        assertEquals(PlatformRuntime.EnhancementPreset.AUTO_ENHANCE, rt.getRequestedPreset());
+    }
+
+    @Test
+    public void emergencyStopForcesGovernorBypassAndFullRollback() throws Exception {
+        MapStateBackend state = new MapStateBackend();
+        state.putRaw(SnapshotValue.SCOPE_GLOBAL, "system", "min_refresh_rate", "60.0");
+        PlatformRuntime rt = createRuntime(state, loadBaselineCompatDb());
+
+        rt.getSnapshotManager().captureBeforeWrite(
+                SnapshotValue.SCOPE_GLOBAL, "system", "min_refresh_rate", "120.0");
+        // Even if externally modified to 90.0, Emergency Stop forces full rollback!
+        state.putRaw(SnapshotValue.SCOPE_GLOBAL, "system", "min_refresh_rate", "90.0");
+
+        rt.getFrameGenerationEngine().start(FrameGenConfig.builder().enabled(true).build());
+        assertEquals(FrameGenState.RUNNING, rt.getFrameGenerationEngine().getState());
+
+        PlatformRuntime.SafetyActionReport report = rt.emergencyStop(null);
+        assertTrue(report.emergencyStop);
+        assertTrue(report.ok);
+        assertEquals("60.0", state.getRaw(SnapshotValue.SCOPE_GLOBAL, "system", "min_refresh_rate"));
+        assertEquals(GovernorTier.NATIVE_BYPASS, rt.getPerformanceGovernor().getCurrentTier());
+        assertEquals(FrameGenState.IDLE, rt.getFrameGenerationEngine().getState());
+        assertEquals(SrState.STOPPED, rt.getSuperResolutionEngine().getState());
+    }
+
+    @Test
+    public void wmConfirmSessionAutoRollsBackOn15SecondExpiry() throws Exception {
+        MapStateBackend state = new MapStateBackend();
+        PlatformRuntime rt = createRuntime(state, new CompatDatabase());
+        rt.getSnapshotManager().captureBeforeWrite("resolution:display:0", "wm", "size", "810x1800");
+        state.putRaw("resolution:display:0", "wm", "size", "810x1800");
+
+        AtomicLong fakeNow = new AtomicLong(1_000L);
+        WmConfirmSession session = new WmConfirmSession(
+                "wm-test-1",
+                0,
+                "resolution:display:0",
+                rt.getRecoveryManager(),
+                fakeNow::get,
+                null);
+        session.startCountdown(WmConfirmSession.DEFAULT_COUNTDOWN_MS);
+        assertTrue(session.isActive());
+
+        // Advance past 15s without user confirmation -> must auto-rollback!
+        fakeNow.addAndGet(15_001L);
+        session.poll();
+        assertEquals(WmConfirmSession.State.TIMED_OUT_RESTORED, session.getState());
+        assertNull("Unconfirmed wm size override must be deleted/reset",
+                state.getRaw("resolution:display:0", "wm", "size"));
+
+        // Verify ResolutionEngine reports honest tier when no privileged wm backend is connected
+        ResolutionPlan plan = rt.getResolutionEngine().plan(
+                ResolutionRequest.builder().scaleRatio(0.75f).allowGlobalWmFallback(true).build(),
+                35);
+        assertEquals(ResolutionTier.NATIVE_PASSTHROUGH, plan.getSelectedTier());
+    }
+
+    @Test
+    public void legacyV144AndNewPlatformClassesRemainIntact() {
+        // Legacy v1.4.4 classes untouched and loadable
+        Class<?>[] legacyClasses = new Class<?>[]{
+                MainActivity.class,
+                AppRulesActivity.class,
+                RefreshController.class,
+                DeviceProfile.class,
+                Prefs.class,
+                ShizukuBridge.class,
+                HyperSwitch.class,
+                MotionKit.class,
+                RefreshTileService.class,
+                AppRuleAccessibilityService.class,
+                PowerSaveWatcherJobService.class,
+                BootReceiver.class
+        };
+        for (Class<?> cls : legacyClasses) {
+            assertNotNull("Legacy class missing: " + cls.getName(), cls);
+        }
+
+        // Verify v2.0.0 platform UI & service classes are loadable
+        Class<?>[] platformClasses = new Class<?>[]{
+                PlatformRuntime.class,
+                HyperUiKit.class,
+                DisplayStudioActivity.class,
+                PermissionBackendsActivity.class,
+                DeviceCompatActivity.class,
+                DiagnosticsCenterActivity.class,
+                FpsOverlayService.class,
+                MediaProjectionCaptureService.class
+        };
+        for (Class<?> cls : platformClasses) {
+            assertNotNull("Platform UI class missing: " + cls.getName(), cls);
+        }
+
+        // Preserve v1.4.4 rate IDs and lock path labels
+        assertEquals(Prefs.RATE_120, Prefs.getRateIdForHz(120f));
+        assertEquals("140 级持久强锁", RefreshController.describeLockPath(RefreshController.PATH_PS140_NULL));
+    }
+}
