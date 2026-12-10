@@ -533,3 +533,325 @@ Java_com_hzlock_coloros_nativegfx_NativeGfxBridge_nativeRunReferenceBenchmark(
     }
     return arr;
 }
+
+// ============================================================================
+// Milestone 9 Append-Only Exports: Neural SR (ncnn / C++17) & Optical-Flow FG
+// ============================================================================
+
+#include "ncnn_upscaler.h"
+#include "optical_flow_fg.h"
+
+namespace {
+
+struct NativeNeuralSrSession {
+    std::mutex mutex;
+    smoothnya::gfx::NcnnNeuralUpscaler upscaler;
+};
+
+struct NativeOpticalFlowSession {
+    std::mutex mutex;
+    smoothnya::gfx::OpticalFlowFrameGenerator generator;
+};
+
+constexpr jint kM9Ok = 0;
+constexpr jint kM9ErrInvalidArgs = -1;
+constexpr jint kM9ErrNotInitialized = -2;
+constexpr jint kM9ErrGateBlocked = -3;
+constexpr jint kM9ErrExecFailed = -4;
+
+}  // namespace
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_hzlock_coloros_nativegfx_NativeNeuralSrBridge_nativeIsNcnnLinked(JNIEnv*, jclass) {
+    return smoothnya::gfx::isNcnnCompiledIn() ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT jlong JNICALL
+Java_com_hzlock_coloros_nativegfx_NativeNeuralSrBridge_nativeCreateSession(
+    JNIEnv*, jclass, jint topologyId, jboolean useVulkan, jboolean useFp16,
+    jboolean enforceBenchmarkGate, jdouble targetBudgetMs, jint numThreads) {
+    auto session = std::make_unique<NativeNeuralSrSession>();
+    smoothnya::gfx::NeuralSrConfig cfg{};
+    cfg.topology = smoothnya::gfx::sanitizeNeuralTopology(static_cast<int32_t>(topologyId));
+    cfg.useVulkanCompute = (useVulkan == JNI_TRUE);
+    cfg.useFp16Packed = (useFp16 == JNI_TRUE);
+    cfg.useFp16Storage = (useFp16 == JNI_TRUE);
+    cfg.useFp16Arithmetic = (useFp16 == JNI_TRUE);
+    cfg.enforceBenchmarkGate = (enforceBenchmarkGate == JNI_TRUE);
+    cfg.targetFrameBudgetMs = static_cast<double>(targetBudgetMs);
+    cfg.numThreads = static_cast<int32_t>(numThreads);
+
+    if (!session->upscaler.init(cfg)) {
+        return 0;
+    }
+    return static_cast<jlong>(reinterpret_cast<uintptr_t>(session.release()));
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_hzlock_coloros_nativegfx_NativeNeuralSrBridge_nativeLoadWeights(
+    JNIEnv* env, jclass, jlong handle, jstring jWeightsPath, jstring jParamPath) {
+    if (handle == 0 || jWeightsPath == nullptr) {
+        return JNI_FALSE;
+    }
+    auto* session = reinterpret_cast<NativeNeuralSrSession*>(static_cast<uintptr_t>(handle));
+    std::lock_guard<std::mutex> lock(session->mutex);
+    const std::string weightsPath = jstringToStdString(env, jWeightsPath);
+    const std::string paramPath = jstringToStdString(env, jParamPath);
+    return session->upscaler.loadWeightsFromFiles(weightsPath, paramPath) ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT jdoubleArray JNICALL
+Java_com_hzlock_coloros_nativegfx_NativeNeuralSrBridge_nativeBenchmarkModel(
+    JNIEnv* env, jclass, jlong handle, jint srcW, jint srcH, jdouble targetBudgetMs,
+    jint warmupRuns, jint measureRuns) {
+    if (handle == 0) {
+        return nullptr;
+    }
+    auto* session = reinterpret_cast<NativeNeuralSrSession*>(static_cast<uintptr_t>(handle));
+    std::lock_guard<std::mutex> lock(session->mutex);
+    const smoothnya::gfx::NeuralBenchmarkResult res = session->upscaler.benchmarkModelMs(
+        static_cast<int32_t>(srcW), static_cast<int32_t>(srcH),
+        static_cast<double>(targetBudgetMs),
+        static_cast<int32_t>(warmupRuns), static_cast<int32_t>(measureRuns));
+
+    const jdouble vals[11] = {
+        res.measuredMs,
+        res.gatePassed ? 1.0 : 0.0,
+        res.validOutput ? 1.0 : 0.0,
+        static_cast<jdouble>(res.nanInfCount),
+        res.ncnnLinked ? 1.0 : 0.0,
+        res.usesNcnnVulkan ? 1.0 : 0.0,
+        static_cast<jdouble>(res.srcWidth),
+        static_cast<jdouble>(res.srcHeight),
+        static_cast<jdouble>(res.dstWidth),
+        static_cast<jdouble>(res.dstHeight),
+        static_cast<jdouble>(res.edgeContrastGain),
+    };
+    jdoubleArray arr = env->NewDoubleArray(11);
+    if (arr != nullptr) {
+        env->SetDoubleArrayRegion(arr, 0, 11, vals);
+    }
+    return arr;
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_com_hzlock_coloros_nativegfx_NativeNeuralSrBridge_nativeUpscaleRgba8(
+    JNIEnv* env, jclass, jlong handle, jbyteArray jSrcRgba, jint srcW, jint srcH,
+    jbyteArray jDstRgba, jint dstW, jint dstH) {
+    if (handle == 0 || jSrcRgba == nullptr || jDstRgba == nullptr) {
+        return kM9ErrInvalidArgs;
+    }
+    if (srcW < 16 || srcH < 16 || dstW != srcW * 2 || dstH != srcH * 2) {
+        return kM9ErrInvalidArgs;
+    }
+    const jsize expectedSrc = static_cast<jsize>(static_cast<int64_t>(srcW) * srcH * 4);
+    const jsize expectedDst = static_cast<jsize>(static_cast<int64_t>(dstW) * dstH * 4);
+    if (env->GetArrayLength(jSrcRgba) < expectedSrc ||
+        env->GetArrayLength(jDstRgba) < expectedDst) {
+        return kM9ErrInvalidArgs;
+    }
+
+    auto* session = reinterpret_cast<NativeNeuralSrSession*>(static_cast<uintptr_t>(handle));
+    std::lock_guard<std::mutex> lock(session->mutex);
+    if (!session->upscaler.isInitialized()) {
+        return kM9ErrNotInitialized;
+    }
+    if (session->upscaler.getConfig().enforceBenchmarkGate &&
+        !session->upscaler.isBenchmarkGatePassed()) {
+        return kM9ErrGateBlocked;
+    }
+
+    jbyte* srcPtr = env->GetByteArrayElements(jSrcRgba, nullptr);
+    jbyte* dstPtr = env->GetByteArrayElements(jDstRgba, nullptr);
+    if (srcPtr == nullptr || dstPtr == nullptr) {
+        if (srcPtr != nullptr) {
+            env->ReleaseByteArrayElements(jSrcRgba, srcPtr, JNI_ABORT);
+        }
+        if (dstPtr != nullptr) {
+            env->ReleaseByteArrayElements(jDstRgba, dstPtr, JNI_ABORT);
+        }
+        return kM9ErrExecFailed;
+    }
+
+    const bool ok = session->upscaler.upscaleRgba8(
+        reinterpret_cast<const uint8_t*>(srcPtr), static_cast<int32_t>(srcW),
+        static_cast<int32_t>(srcH), reinterpret_cast<uint8_t*>(dstPtr),
+        static_cast<int32_t>(dstW), static_cast<int32_t>(dstH));
+
+    env->ReleaseByteArrayElements(jSrcRgba, srcPtr, JNI_ABORT);
+    env->ReleaseByteArrayElements(jDstRgba, dstPtr, ok ? 0 : JNI_ABORT);
+    return ok ? kM9Ok : kM9ErrExecFailed;
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_hzlock_coloros_nativegfx_NativeNeuralSrBridge_nativeGetBackendName(
+    JNIEnv* env, jclass, jlong handle) {
+    if (handle == 0) {
+        return env->NewStringUTF("unavailable");
+    }
+    auto* session = reinterpret_cast<NativeNeuralSrSession*>(static_cast<uintptr_t>(handle));
+    std::lock_guard<std::mutex> lock(session->mutex);
+    return env->NewStringUTF(session->upscaler.getBackendName().c_str());
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_hzlock_coloros_nativegfx_NativeNeuralSrBridge_nativeGetLastError(
+    JNIEnv* env, jclass, jlong handle) {
+    if (handle == 0) {
+        return env->NewStringUTF("invalid_handle");
+    }
+    auto* session = reinterpret_cast<NativeNeuralSrSession*>(static_cast<uintptr_t>(handle));
+    std::lock_guard<std::mutex> lock(session->mutex);
+    return env->NewStringUTF(session->upscaler.getLastError().c_str());
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_hzlock_coloros_nativegfx_NativeNeuralSrBridge_nativeReleaseSession(
+    JNIEnv*, jclass, jlong handle) {
+    if (handle == 0) {
+        return;
+    }
+    auto* session = reinterpret_cast<NativeNeuralSrSession*>(static_cast<uintptr_t>(handle));
+    {
+        std::lock_guard<std::mutex> lock(session->mutex);
+        session->upscaler.release();
+    }
+    delete session;
+}
+
+extern "C" JNIEXPORT jlong JNICALL
+Java_com_hzlock_coloros_nativegfx_NativeFrameGenBridge_nativeCreateSession(
+    JNIEnv*, jclass, jint width, jint height, jint blockSize, jint searchRadius,
+    jfloat sceneCutThreshold, jfloat duplicateDiffThreshold, jfloat occlusionThreshold) {
+    auto session = std::make_unique<NativeOpticalFlowSession>();
+    smoothnya::gfx::OpticalFlowConfig cfg{};
+    cfg.width = static_cast<int32_t>(width);
+    cfg.height = static_cast<int32_t>(height);
+    cfg.blockSize = static_cast<int32_t>(blockSize);
+    cfg.searchRadius = static_cast<int32_t>(searchRadius);
+    cfg.sceneCutThreshold = static_cast<float>(sceneCutThreshold);
+    cfg.duplicateDiffThreshold = static_cast<float>(duplicateDiffThreshold);
+    cfg.occlusionThreshold = static_cast<float>(occlusionThreshold);
+
+    if (!session->generator.init(cfg)) {
+        return 0;
+    }
+    return static_cast<jlong>(reinterpret_cast<uintptr_t>(session.release()));
+}
+
+extern "C" JNIEXPORT jdoubleArray JNICALL
+Java_com_hzlock_coloros_nativegfx_NativeFrameGenBridge_nativeSynthesizeIntermediateRgba8(
+    JNIEnv* env, jclass, jlong handle, jbyteArray jPrevRgba, jbyteArray jCurrRgba,
+    jbyteArray jOutRgba, jint width, jint height, jfloat alpha) {
+    if (handle == 0 || jPrevRgba == nullptr || jCurrRgba == nullptr || jOutRgba == nullptr ||
+        width < 8 || height < 8) {
+        return nullptr;
+    }
+    const jsize expectedBytes = static_cast<jsize>(static_cast<int64_t>(width) * height * 4);
+    if (env->GetArrayLength(jPrevRgba) < expectedBytes ||
+        env->GetArrayLength(jCurrRgba) < expectedBytes ||
+        env->GetArrayLength(jOutRgba) < expectedBytes) {
+        return nullptr;
+    }
+
+    auto* session = reinterpret_cast<NativeOpticalFlowSession*>(static_cast<uintptr_t>(handle));
+    std::lock_guard<std::mutex> lock(session->mutex);
+
+    jbyte* prevPtr = env->GetByteArrayElements(jPrevRgba, nullptr);
+    jbyte* currPtr = env->GetByteArrayElements(jCurrRgba, nullptr);
+    jbyte* outPtr = env->GetByteArrayElements(jOutRgba, nullptr);
+    if (prevPtr == nullptr || currPtr == nullptr || outPtr == nullptr) {
+        if (prevPtr != nullptr) {
+            env->ReleaseByteArrayElements(jPrevRgba, prevPtr, JNI_ABORT);
+        }
+        if (currPtr != nullptr) {
+            env->ReleaseByteArrayElements(jCurrRgba, currPtr, JNI_ABORT);
+        }
+        if (outPtr != nullptr) {
+            env->ReleaseByteArrayElements(jOutRgba, outPtr, JNI_ABORT);
+        }
+        return nullptr;
+    }
+
+    const smoothnya::gfx::FrameSynthesisResult res = session->generator.synthesizeIntermediateFrame(
+        reinterpret_cast<const uint8_t*>(prevPtr),
+        reinterpret_cast<const uint8_t*>(currPtr),
+        reinterpret_cast<uint8_t*>(outPtr),
+        static_cast<int32_t>(width),
+        static_cast<int32_t>(height),
+        static_cast<float>(alpha));
+
+    env->ReleaseByteArrayElements(jPrevRgba, prevPtr, JNI_ABORT);
+    env->ReleaseByteArrayElements(jCurrRgba, currPtr, JNI_ABORT);
+    env->ReleaseByteArrayElements(jOutRgba, outPtr, res.ok ? 0 : JNI_ABORT);
+
+    const jdouble metrics[10] = {
+        res.ok ? 0.0 : -4.0,
+        res.synthesized ? 1.0 : 0.0,
+        res.sceneCutDetected ? 1.0 : 0.0,
+        res.duplicateFrameDetected ? 1.0 : 0.0,
+        static_cast<jdouble>(res.occlusionRatio),
+        static_cast<jdouble>(res.histogramDistance),
+        static_cast<jdouble>(res.meanFrameDiff),
+        static_cast<jdouble>(res.meanFlowMagnitude),
+        res.elapsedMs,
+        res.isSimpleLinearBlend ? 1.0 : 0.0,
+    };
+    jdoubleArray arr = env->NewDoubleArray(10);
+    if (arr != nullptr) {
+        env->SetDoubleArrayRegion(arr, 0, 10, metrics);
+    }
+    return arr;
+}
+
+extern "C" JNIEXPORT jlong JNICALL
+Java_com_hzlock_coloros_nativegfx_NativeFrameGenBridge_nativeComputeLumaSignature(
+    JNIEnv* env, jclass, jbyteArray jRgba, jint width, jint height) {
+    if (jRgba == nullptr || width <= 0 || height <= 0) {
+        return 0;
+    }
+    const jsize expectedBytes = static_cast<jsize>(static_cast<int64_t>(width) * height * 4);
+    if (env->GetArrayLength(jRgba) < expectedBytes) {
+        return 0;
+    }
+    jbyte* ptr = env->GetByteArrayElements(jRgba, nullptr);
+    if (ptr == nullptr) {
+        return 0;
+    }
+    const uint64_t sig = smoothnya::gfx::computeLumaSignature8x8(
+        reinterpret_cast<const uint8_t*>(ptr),
+        static_cast<int32_t>(width),
+        static_cast<int32_t>(height));
+    env->ReleaseByteArrayElements(jRgba, ptr, JNI_ABORT);
+    return static_cast<jlong>(sig);
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_hzlock_coloros_nativegfx_NativeFrameGenBridge_nativeGetMaliSafeShaderDescriptor(
+    JNIEnv* env, jclass) {
+    const smoothnya::gfx::OpticalFlowGpuDescriptor desc =
+        smoothnya::gfx::getMaliSafeOpticalFlowShaderDescriptor();
+    const std::string summary =
+        "subgroupSizeAgnostic=" + std::string(desc.subgroupSizeAgnostic ? "true" : "false") +
+        ";maliWave16Safe=" + std::string(desc.maliWave16Safe ? "true" : "false") +
+        ";requiresVulkanMemoryModel=" +
+        std::string(desc.requiresVulkanMemoryModel ? "true" : "false") +
+        ";wg=" + std::to_string(desc.workgroupSizeX) + "x" + std::to_string(desc.workgroupSizeY) +
+        ";maxWaves=" + std::to_string(desc.maxSubgroupsPerWorkgroup) +
+        ";notes=" + desc.notes;
+    return env->NewStringUTF(summary.c_str());
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_hzlock_coloros_nativegfx_NativeFrameGenBridge_nativeReleaseSession(
+    JNIEnv*, jclass, jlong handle) {
+    if (handle == 0) {
+        return;
+    }
+    auto* session = reinterpret_cast<NativeOpticalFlowSession*>(static_cast<uintptr_t>(handle));
+    {
+        std::lock_guard<std::mutex> lock(session->mutex);
+        session->generator.release();
+    }
+    delete session;
+}

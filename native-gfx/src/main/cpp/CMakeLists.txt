@@ -33,3 +33,36 @@ target_link_libraries(smoothnya_gfx
     ${gles3-lib}
     dl
 )
+
+# Milestone 9: Benchmark-gated lightweight neural SR + clean-room pyramidal optical-flow FG
+target_sources(smoothnya_gfx PRIVATE
+    ncnn_upscaler.cpp
+    optical_flow_fg.cpp
+)
+
+# Optional upstream Tencent ncnn (BSD-3-Clause) Vulkan FP16 integration.
+# Pass -DSMOOTHNYA_NCNN_DIR=<path-to-ncnn-android-vulkan-sdk> to enable SMOOTHNYA_WITH_NCNN=1.
+set(SMOOTHNYA_NCNN_DIR "" CACHE PATH "Optional path to upstream Tencent ncnn Android Vulkan SDK")
+if(SMOOTHNYA_NCNN_DIR AND EXISTS "${SMOOTHNYA_NCNN_DIR}")
+    set(_ncnn_cmake_dir "")
+    if(EXISTS "${SMOOTHNYA_NCNN_DIR}/${ANDROID_ABI}/lib/cmake/ncnn/ncnnConfig.cmake")
+        set(_ncnn_cmake_dir "${SMOOTHNYA_NCNN_DIR}/${ANDROID_ABI}/lib/cmake/ncnn")
+    elseif(EXISTS "${SMOOTHNYA_NCNN_DIR}/lib/cmake/ncnn/ncnnConfig.cmake")
+        set(_ncnn_cmake_dir "${SMOOTHNYA_NCNN_DIR}/lib/cmake/ncnn")
+    endif()
+
+    if(_ncnn_cmake_dir)
+        set(ncnn_DIR "${_ncnn_cmake_dir}")
+        find_package(ncnn QUIET CONFIG)
+        if(ncnn_FOUND)
+            target_compile_definitions(smoothnya_gfx PRIVATE SMOOTHNYA_WITH_NCNN=1)
+            target_link_libraries(smoothnya_gfx ncnn)
+            message(STATUS "SmoothNya: Linked upstream Tencent ncnn from ${_ncnn_cmake_dir}")
+        endif()
+    elseif(EXISTS "${SMOOTHNYA_NCNN_DIR}/include/ncnn/net.h" AND EXISTS "${SMOOTHNYA_NCNN_DIR}/lib/libncnn.a")
+        target_compile_definitions(smoothnya_gfx PRIVATE SMOOTHNYA_WITH_NCNN=1)
+        target_include_directories(smoothnya_gfx PRIVATE "${SMOOTHNYA_NCNN_DIR}/include")
+        target_link_libraries(smoothnya_gfx "${SMOOTHNYA_NCNN_DIR}/lib/libncnn.a")
+        message(STATUS "SmoothNya: Linked static Tencent ncnn from ${SMOOTHNYA_NCNN_DIR}")
+    endif()
+endif()
