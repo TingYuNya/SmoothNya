@@ -1,9 +1,15 @@
 package com.hzlock.coloros.ui;
 
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
 import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.pm.ServiceInfo;
+import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.PixelFormat;
 import android.graphics.Typeface;
@@ -17,13 +23,14 @@ import android.provider.Settings;
 import android.view.Display;
 import android.view.Gravity;
 import android.view.View;
-import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import com.hzlock.coloros.DeviceProfile;
+import com.hzlock.coloros.MainActivity;
 import com.hzlock.coloros.Prefs;
+import com.hzlock.coloros.R;
 import com.hzlock.coloros.ShizukuBridge;
 import com.hzlock.coloros.core.permission.BackendId;
 import com.hzlock.coloros.core.permission.BackendManager;
@@ -47,18 +54,18 @@ import java.util.regex.Pattern;
  * High-responsiveness Real-Time Refresh Rate & Foreground FPS Engine, Floating HUD & Session Recorder.
  *
  * <ul>
- *   <li>Instant event-driven Display Refresh Rate via {@link DisplayManager.DisplayListener}
- *       reading live {@link Display#getRefreshRate()}.</li>
- *   <li>Ultra-responsive ~280ms sampling loop with a tight 450ms sliding hardware timestamp window
- *       over {@code dumpsys SurfaceFlinger --latency} (always displays real numeric FPS, e.g. 120 / 60 / 0 FPS,
- *       never stale text).</li>
- *   <li>Optional real-time sparkline curve right inside the top-center floating HUD pill.</li>
- *   <li>Background game/app session recording persisted cleanly to {@link FpsSessionStore}.</li>
+ *   <li>Instant event-driven Display Refresh Rate via {@link DisplayManager.DisplayListener}.</li>
+ *   <li>280ms sampling loop with a 500ms sparse-frame-safe SurfaceFlinger timestamp window
+ *       (always numeric, e.g. 120 FPS / 0 FPS; never locks onto empty container layers).</li>
+ *   <li>Promotes to a lightweight {@code specialUse} Foreground Service while recording so
+ *       ColorOS / Android background app freezer never interrupts an active game session.</li>
  * </ul>
  */
 public final class FpsOverlayService extends Service {
 
     private static final String ACTION_SYNC_STATE = "com.hzlock.coloros.action.FPS_SYNC";
+    private static final String REC_CHANNEL_ID = "smoothnya_fps_rec";
+    private static final int REC_NOTIF_ID = 4202;
 
     private static final long FPS_POLL_MS = 280L;
     private static final long LAYER_REFRESH_MS = 1200L;
@@ -67,11 +74,14 @@ public final class FpsOverlayService extends Service {
     private static final long IDLE_CUTOFF_NS = 520_000_000L;
     private static final long CONTINUOUS_EDGE_TOLERANCE_NS = 120_000_000L;
     private static final int LIVE_RING_CAPACITY = 60;
+    private static final long MIN_VALID_RECORD_MS = 1000L;
+    private static final int MIN_VALID_RECORD_SAMPLES = 3;
 
     private static final Pattern TOP_PKG_PATTERN =
-            Pattern.compile("(?:topResumedActivity|mResumedActivity|mCurrentFocus)=[^\\s]*\\s+([a-zA-Z0-9_\\.]+)/");
+            Pattern.compile("(?:mCurrentFocus|mFocusedApp|topResumedActivity|mResumedActivity)=[^\\s]*\\s+(?:u\\d+\\s+)?([a-zA-Z0-9_\\.]+)/");
     private static final Pattern ACT_RECORD_PKG_PATTERN =
             Pattern.compile("u\\d+\\s+([a-zA-Z0-9_\\.]+)/");
+    private static final Pattern LAYER_ID_PATTERN = Pattern.compile("#(\\d+)$");
 
     public interface TelemetryListener {
         void onSampleUpdated(FpsSessionStore.Sample latest, List<FpsSessionStore.Sample> liveWindow, boolean recording);
@@ -94,6 +104,8 @@ public final class FpsOverlayService extends Service {
     private ExecutorService probeExec;
     private DisplayManager displayManager;
     private WindowManager windowManager;
+    private WindowManager.LayoutParams overlayLp;
+    private boolean lastLandscapeState = false;
 
     private LinearLayout pillRoot;
     private View recDot;
@@ -105,12 +117,15 @@ public final class FpsOverlayService extends Service {
     private FpsChartView hudChart;
 
     private volatile float liveDisplayHz = 0f;
-    private volatile float liveAppFps = -1f; // < 0 means no privileged FPS source; >= 0 is real numeric FPS
+    private volatile float liveAppFps = -1f;
     private volatile boolean liveFpsSupported = false;
     private volatile float liveBatteryTempC = Float.NaN;
+    private boolean foregroundPromoted = false;
 
     private String cachedTopPkg = "";
+    private List<String> cachedCandidateLayers = Collections.emptyList();
     private String cachedLayerName = "";
+    private int consecutiveEmptyTimestampTicks = 0;
     private long lastLayerResolveMs = 0L;
     private long lastTempSampleMs = 0L;
     private volatile boolean probeInFlight = false;
@@ -129,6 +144,7 @@ public final class FpsOverlayService extends Service {
         @Override
         public void onDisplayChanged(int displayId) {
             refreshDisplayHzImmediately();
+            updateOverlayPositionForOrientation();
         }
     };
 
@@ -140,6 +156,7 @@ public final class FpsOverlayService extends Service {
                 return;
             }
             refreshDisplayHzImmediately();
+            updateOverlayPositionForOrientation();
             sampleBatteryTempIfDue();
             triggerSampleCycle();
             mainHandler.postDelayed(this, FPS_POLL_MS);
@@ -197,21 +214,22 @@ public final class FpsOverlayService extends Service {
             return false;
         }
         sOverlayWanted = true;
-        return syncServiceState(ctx);
+        return syncServiceState(ctx, true);
     }
 
     public static void stop(Context ctx) {
         sOverlayWanted = false;
         sOverlayAttached = false;
         if (ctx != null) {
-            syncServiceState(ctx);
+            syncServiceState(ctx, true);
         }
     }
 
     public static void setDashboardWatching(Context ctx, boolean watching) {
         sDashboardWatching = watching;
         if (ctx != null) {
-            syncServiceState(ctx);
+            // Never trigger a redundant startService when leaving foreground while already alive!
+            syncServiceState(ctx, false);
         }
     }
 
@@ -229,9 +247,13 @@ public final class FpsOverlayService extends Service {
         }
         sRecordingStartMs = System.currentTimeMillis();
         sRecording = true;
-        return syncServiceState(ctx);
+        return syncServiceState(ctx, true);
     }
 
+    /**
+     * Stops active recording and persists it ONLY if it spans >= 1s and >= 3 samples,
+     * preventing empty 00:00 junk records.
+     */
     public static FpsSessionStore.SessionRecord stopRecordingAndSave(Context ctx) {
         List<FpsSessionStore.Sample> snapshot;
         synchronized (DATA_LOCK) {
@@ -241,9 +263,13 @@ public final class FpsOverlayService extends Service {
         sRecording = false;
         sRecordingStartMs = 0L;
         if (ctx != null) {
-            syncServiceState(ctx);
+            syncServiceState(ctx, true);
         }
-        if (ctx == null || snapshot.isEmpty()) {
+        if (ctx == null || snapshot.size() < MIN_VALID_RECORD_SAMPLES) {
+            return null;
+        }
+        long durMs = snapshot.get(snapshot.size() - 1).timestampMs - snapshot.get(0).timestampMs;
+        if (durMs < MIN_VALID_RECORD_MS) {
             return null;
         }
         try {
@@ -275,25 +301,39 @@ public final class FpsOverlayService extends Service {
         return sOverlayWanted || sRecording || sDashboardWatching;
     }
 
-    private static boolean syncServiceState(Context ctx) {
+    private static boolean syncServiceState(Context ctx, boolean forceUiSync) {
         try {
             Context appCtx = ctx.getApplicationContext();
-            if (shouldStayAlive()) {
-                Intent i = new Intent(appCtx, FpsOverlayService.class);
-                i.setAction(ACTION_SYNC_STATE);
-                appCtx.startService(i);
-                return true;
-            } else {
+            if (!shouldStayAlive()) {
                 appCtx.stopService(new Intent(appCtx, FpsOverlayService.class));
                 return true;
             }
+            FpsOverlayService running = sActiveService;
+            if (running != null) {
+                if (forceUiSync) {
+                    running.mainHandler.post(running::reconcileOverlayAndForegroundState);
+                }
+                return true;
+            }
+            Intent i = new Intent(appCtx, FpsOverlayService.class);
+            i.setAction(ACTION_SYNC_STATE);
+            if (sRecording && Build.VERSION.SDK_INT >= 26) {
+                try {
+                    appCtx.startForegroundService(i);
+                    return true;
+                } catch (Throwable ignored) {
+                    // Fallback to standard startService if foreground launch is disallowed
+                }
+            }
+            appCtx.startService(i);
+            return true;
         } catch (Throwable ignored) {
             return false;
         }
     }
 
     // =========================================================================
-    // Service Lifecycle
+    // Service Lifecycle & Foreground Recording Guard
     // =========================================================================
 
     @Override
@@ -319,6 +359,25 @@ public final class FpsOverlayService extends Service {
             });
         }
 
+        reconcileOverlayAndForegroundState();
+        if (!shouldStayAlive()) {
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+
+        if (displayManager != null) {
+            try {
+                displayManager.unregisterDisplayListener(displayListener);
+                displayManager.registerDisplayListener(displayListener, mainHandler);
+            } catch (Throwable ignored) {}
+        }
+        mainHandler.removeCallbacks(pollTicker);
+        mainHandler.post(pollTicker);
+        return START_STICKY;
+    }
+
+    private void reconcileOverlayAndForegroundState() {
+        // 1. Overlay attachment
         if (sOverlayWanted) {
             if (Settings.canDrawOverlays(this)) {
                 if (pillRoot == null) {
@@ -336,26 +395,87 @@ public final class FpsOverlayService extends Service {
             detachOverlayPill();
         }
 
-        if (!shouldStayAlive()) {
-            stopSelf();
-            return START_NOT_STICKY;
+        // 2. Foreground Service protection while recording so ColorOS never freezes background sampling
+        if (sRecording && !foregroundPromoted) {
+            promoteToForegroundForRecording();
+        } else if (!sRecording && foregroundPromoted) {
+            demoteFromForeground();
         }
+    }
 
-        if (displayManager != null) {
-            try {
-                displayManager.unregisterDisplayListener(displayListener);
-                displayManager.registerDisplayListener(displayListener, mainHandler);
-            } catch (Throwable ignored) {}
+    private void promoteToForegroundForRecording() {
+        try {
+            ensureRecordingChannel();
+            Notification notif = buildRecordingNotification();
+            if (Build.VERSION.SDK_INT >= 34) {
+                startForeground(REC_NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
+            } else {
+                startForeground(REC_NOTIF_ID, notif);
+            }
+            foregroundPromoted = true;
+        } catch (Throwable ignored) {
+            // Gracefully stay as normal service if OEM/permission blocks FGS
         }
-        mainHandler.removeCallbacks(pollTicker);
-        mainHandler.post(pollTicker);
-        return START_NOT_STICKY;
+    }
+
+    @SuppressWarnings("deprecation")
+    private void demoteFromForeground() {
+        try {
+            if (Build.VERSION.SDK_INT >= 24) {
+                stopForeground(STOP_FOREGROUND_REMOVE);
+            } else {
+                stopForeground(true);
+            }
+        } catch (Throwable ignored) {}
+        foregroundPromoted = false;
+    }
+
+    private void ensureRecordingChannel() {
+        if (Build.VERSION.SDK_INT < 26) return;
+        try {
+            NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm != null && nm.getNotificationChannel(REC_CHANNEL_ID) == null) {
+                NotificationChannel ch = new NotificationChannel(
+                        REC_CHANNEL_ID,
+                        "帧率录制",
+                        NotificationManager.IMPORTANCE_LOW);
+                ch.setDescription("后台录制游戏与应用帧率时保持采样不被系统冻结");
+                ch.setShowBadge(false);
+                nm.createNotificationChannel(ch);
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    @SuppressWarnings("deprecation")
+    private Notification buildRecordingNotification() {
+        Intent openIntent = new Intent(this, MainActivity.class);
+        openIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        int flags = PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE;
+        PendingIntent pi = PendingIntent.getActivity(this, 20, openIntent, flags);
+        Notification.Builder b = Build.VERSION.SDK_INT >= 26
+                ? new Notification.Builder(this, REC_CHANNEL_ID)
+                : new Notification.Builder(this);
+        return b.setSmallIcon(R.drawable.ic_qs_hz)
+                .setContentTitle("丝滑喵正在录制帧率")
+                .setContentText("点击返回「监控」页停止录制并导出 CSV")
+                .setOngoing(true)
+                .setContentIntent(pi)
+                .build();
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        updateOverlayPositionForOrientation();
     }
 
     @Override
     public void onDestroy() {
         sActiveService = null;
         sOverlayAttached = false;
+        if (foregroundPromoted) {
+            demoteFromForeground();
+        }
         mainHandler.removeCallbacks(pollTicker);
         if (displayManager != null) {
             try {
@@ -371,7 +491,7 @@ public final class FpsOverlayService extends Service {
     }
 
     // =========================================================================
-    // Floating Capsule HUD (Top-Center, Numeric Only, Optional Live Sparkline)
+    // Floating Capsule HUD
     // =========================================================================
 
     private void attachOverlayPill() {
@@ -388,7 +508,6 @@ public final class FpsOverlayService extends Service {
                     HyperUiKit.dp(this, 5),
                     HyperUiKit.dp(this, 10),
                     HyperUiKit.dp(this, 5));
-            // Android 12+ untrusted touch safety compliance (<= 0.80f)
             pillRoot.setAlpha(0.80f);
 
             LinearLayout metricsRow = new LinearLayout(this);
@@ -451,20 +570,63 @@ public final class FpsOverlayService extends Service {
                     | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
                     | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN;
 
-            WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
+            overlayLp = new WindowManager.LayoutParams(
                     WindowManager.LayoutParams.WRAP_CONTENT,
                     WindowManager.LayoutParams.WRAP_CONTENT,
                     type,
                     lpFlags,
                     PixelFormat.TRANSLUCENT);
+            lastLandscapeState = isCurrentlyLandscape();
+            applyOrientationPosition(overlayLp, lastLandscapeState);
+            overlayLp.setTitle("SmoothNyaFpsOverlay");
+            windowManager.addView(pillRoot, overlayLp);
+        } catch (Throwable ignored) {
+            pillRoot = null;
+            overlayLp = null;
+        }
+    }
+
+    /**
+     * Portrait: Top-Center below status bar.
+     * Landscape: Top-Left corner so it stays clear of game top-center HUDs & scoreboards.
+     */
+    private boolean isCurrentlyLandscape() {
+        try {
+            if (getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE) {
+                return true;
+            }
+            Display d = displayManager != null ? displayManager.getDisplay(Display.DEFAULT_DISPLAY) : null;
+            if (d != null) {
+                int rot = d.getRotation();
+                if (rot == android.view.Surface.ROTATION_90 || rot == android.view.Surface.ROTATION_270) {
+                    return true;
+                }
+            }
+        } catch (Throwable ignored) {}
+        return false;
+    }
+
+    private void applyOrientationPosition(WindowManager.LayoutParams lp, boolean landscape) {
+        if (landscape) {
+            lp.gravity = Gravity.TOP | Gravity.LEFT;
+            lp.x = HyperUiKit.dp(this, 20);
+            lp.y = HyperUiKit.dp(this, 28);
+        } else {
             lp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
             lp.x = 0;
             lp.y = HyperUiKit.dp(this, 38);
-            lp.setTitle("SmoothNyaFpsOverlay");
-            windowManager.addView(pillRoot, lp);
-        } catch (Throwable ignored) {
-            pillRoot = null;
         }
+    }
+
+    private void updateOverlayPositionForOrientation() {
+        if (windowManager == null || pillRoot == null || overlayLp == null) return;
+        boolean nowLandscape = isCurrentlyLandscape();
+        if (nowLandscape == lastLandscapeState) return;
+        lastLandscapeState = nowLandscape;
+        applyOrientationPosition(overlayLp, nowLandscape);
+        try {
+            windowManager.updateViewLayout(pillRoot, overlayLp);
+        } catch (Throwable ignored) {}
     }
 
     private void syncHudPreferencesUi() {
@@ -490,10 +652,11 @@ public final class FpsOverlayService extends Service {
         }
         pillRoot = null;
         hudChart = null;
+        overlayLp = null;
     }
 
     // =========================================================================
-    // Fast 280ms Sampling Pipeline
+    // Fast 280ms Sampling Pipeline (Multi-Candidate Layer Probing!)
     // =========================================================================
 
     private void refreshDisplayHzImmediately() {
@@ -559,16 +722,23 @@ public final class FpsOverlayService extends Service {
                     lastLayerResolveMs = nowMs;
                 }
                 if (!cachedLayerName.isEmpty()) {
-                    String latencyOut = runPrivilegedShell(
-                            "dumpsys SurfaceFlinger --latency \"" + sanitizeShellArg(cachedLayerName) + "\"");
-                    LatencySample sample = parseSurfaceFlingerLatency(
-                            latencyOut, System.nanoTime(), liveDisplayHz);
+                    LatencySample sample = probeLayerWithFallback();
                     if (sample.validHeader) {
                         if (sample.panelHz > 1f) {
                             liveDisplayHz = sample.panelHz;
                         }
                         liveFpsSupported = true;
                         liveAppFps = sample.fps;
+                        if (sample.hasTimestamps) {
+                            consecutiveEmptyTimestampTicks = 0;
+                        } else {
+                            consecutiveEmptyTimestampTicks++;
+                            if (consecutiveEmptyTimestampTicks >= 2) {
+                                // Current layer has zero buffer timestamps (likely container layer) -> force re-resolve
+                                cachedLayerName = "";
+                                consecutiveEmptyTimestampTicks = 0;
+                            }
+                        }
                         if (sample.fps > 0.5f) {
                             try {
                                 PlatformRuntime.getInstance(this).getFrameTimeWindow()
@@ -590,6 +760,29 @@ public final class FpsOverlayService extends Service {
                 probeInFlight = false;
             }
         });
+    }
+
+    private LatencySample probeLayerWithFallback() {
+        String out = runPrivilegedShell(
+                "dumpsys SurfaceFlinger --latency \"" + sanitizeShellArg(cachedLayerName) + "\"");
+        LatencySample primary = parseSurfaceFlingerLatency(out, System.nanoTime(), liveDisplayHz);
+        if (primary.validHeader && primary.hasTimestamps) {
+            return primary;
+        }
+        // Try remaining candidate layers (e.g. skip dead SurfaceView / WindowState container -> live VRI)
+        if (cachedCandidateLayers.size() > 1) {
+            for (String alt : cachedCandidateLayers) {
+                if (alt.equals(cachedLayerName)) continue;
+                String altOut = runPrivilegedShell(
+                        "dumpsys SurfaceFlinger --latency \"" + sanitizeShellArg(alt) + "\"");
+                LatencySample altSample = parseSurfaceFlingerLatency(altOut, System.nanoTime(), liveDisplayHz);
+                if (altSample.validHeader && altSample.hasTimestamps) {
+                    cachedLayerName = alt;
+                    return altSample;
+                }
+            }
+        }
+        return primary;
     }
 
     private void recordAndDispatchSample(
@@ -658,9 +851,15 @@ public final class FpsOverlayService extends Service {
     }
 
     private void resolveForegroundLayer() {
-        String actOut = runPrivilegedShell(
-                "dumpsys activity activities | grep -E 'topResumedActivity|mResumedActivity'");
-        String pkg = extractPackageName(actOut);
+        // Prefer dumpsys window displays (fast, tiny output, exact focused window on foldables/split-screen)
+        String winOut = runPrivilegedShell(
+                "dumpsys window displays | grep -E 'mCurrentFocus|mFocusedApp'");
+        String pkg = extractPackageName(winOut);
+        if (pkg.isEmpty()) {
+            String actOut = runPrivilegedShell(
+                    "dumpsys activity activities | grep -E 'topResumedActivity|mResumedActivity'");
+            pkg = extractPackageName(actOut);
+        }
         if (pkg.isEmpty()) {
             return;
         }
@@ -668,9 +867,12 @@ public final class FpsOverlayService extends Service {
             cachedTopPkg = pkg;
             String layersOut = runPrivilegedShell(
                     "dumpsys SurfaceFlinger --list | grep -F \"" + sanitizeShellArg(pkg) + "\"");
-            String picked = pickBestLayerForPackage(layersOut, pkg);
-            if (!picked.isEmpty()) {
-                cachedLayerName = picked;
+            List<String> candidates = pickCandidateLayersForPackage(layersOut, pkg);
+            cachedCandidateLayers = candidates;
+            if (!candidates.isEmpty()) {
+                cachedLayerName = candidates.get(0);
+            } else {
+                cachedLayerName = "";
             }
         }
     }
@@ -690,7 +892,6 @@ public final class FpsOverlayService extends Service {
             tvHz.setTextColor(Color.WHITE);
         }
 
-        // Always numeric FPS (e.g. 120 FPS / 60 FPS / 0 FPS) — never shows "静止"
         if (liveFpsSupported && liveAppFps >= 0f) {
             tvFpsSep.setVisibility(View.VISIBLE);
             tvFps.setVisibility(View.VISIBLE);
@@ -715,11 +916,11 @@ public final class FpsOverlayService extends Service {
     }
 
     public static int colorForRate(int rate) {
-        if (rate >= 115) return 0xFF34D399; // Crisp Emerald
-        if (rate >= 85) return 0xFF38BDF8;  // Sky Cyan
-        if (rate >= 55) return 0xFFFBBF24;  // Warm Amber
-        if (rate <= 0) return 0xFF9CA3AF;   // Calm Neutral Gray for 0 FPS
-        return 0xFFF87171;                  // Soft Coral
+        if (rate >= 115) return 0xFF34D399;
+        if (rate >= 85) return 0xFF38BDF8;
+        if (rate >= 55) return 0xFFFBBF24;
+        if (rate <= 0) return 0xFF9CA3AF;
+        return 0xFFF87171;
     }
 
     private static String sanitizeShellArg(String raw) {
@@ -727,16 +928,18 @@ public final class FpsOverlayService extends Service {
     }
 
     // =========================================================================
-    // Pure-JVM Testable Parsers (Fast 450ms Sliding Window)
+    // Pure-JVM Testable Parsers
     // =========================================================================
 
     public static final class LatencySample {
         public final boolean validHeader;
+        public final boolean hasTimestamps;
         public final float panelHz;
         public final float fps;
 
-        public LatencySample(boolean validHeader, float panelHz, float fps) {
+        public LatencySample(boolean validHeader, boolean hasTimestamps, float panelHz, float fps) {
             this.validHeader = validHeader;
+            this.hasTimestamps = hasTimestamps;
             this.panelHz = panelHz;
             this.fps = fps;
         }
@@ -744,45 +947,83 @@ public final class FpsOverlayService extends Service {
 
     public static String extractPackageName(String dumpsysLine) {
         if (dumpsysLine == null || dumpsysLine.isEmpty()) return "";
-        Matcher m1 = TOP_PKG_PATTERN.matcher(dumpsysLine);
-        if (m1.find()) return m1.group(1);
-        Matcher m2 = ACT_RECORD_PKG_PATTERN.matcher(dumpsysLine);
-        if (m2.find()) return m2.group(1);
+        String[] lines = dumpsysLine.split("\\r?\\n");
+        for (String line : lines) {
+            if (line.contains("mCurrentFocus=null")) continue;
+            Matcher m1 = TOP_PKG_PATTERN.matcher(line);
+            if (m1.find()) return m1.group(1);
+            Matcher m2 = ACT_RECORD_PKG_PATTERN.matcher(line);
+            if (m2.find()) return m2.group(1);
+        }
         return "";
     }
 
     public static String pickBestLayerForPackage(String sfListOutput, String packageName) {
+        List<String> list = pickCandidateLayersForPackage(sfListOutput, packageName);
+        return list.isEmpty() ? "" : list.get(0);
+    }
+
+    /**
+     * Collects all rendering candidate layers for a package ordered by type priority
+     * ({@code SurfaceView(BLAST) > SurfaceView > VRI- > legacy window}) and newest layer ID first.
+     */
+    public static List<String> pickCandidateLayersForPackage(String sfListOutput, String packageName) {
         if (sfListOutput == null || sfListOutput.isEmpty() || packageName == null || packageName.isEmpty()) {
-            return "";
+            return Collections.emptyList();
         }
-        String bestSurfaceView = "";
-        String bestVri = "";
-        String bestLegacy = "";
+        List<String> blastSv = new ArrayList<>();
+        List<String> otherSv = new ArrayList<>();
+        List<String> vri = new ArrayList<>();
+        List<String> legacy = new ArrayList<>();
+
         String[] lines = sfListOutput.split("\\r?\\n");
         for (String rawLine : lines) {
             String line = rawLine.trim();
             if (line.isEmpty() || !line.contains(packageName)) continue;
             if (line.contains("InputSink") || line.contains("ActivityRecord{")
-                    || line.contains("Background for") || line.contains("Bounds for")) {
+                    || line.contains("Background for") || line.contains("Bounds for")
+                    || line.contains("SurfaceControlViewHost") || line.contains("SmoothNyaFpsOverlay")) {
                 continue;
             }
             String candidate = unwrapRequestedLayerName(line);
             if (candidate.isEmpty() || !candidate.contains(packageName)) continue;
 
             if (candidate.contains("SurfaceView[") && candidate.contains("(BLAST)")) {
-                return candidate;
-            }
-            if (candidate.contains("SurfaceView[") && bestSurfaceView.isEmpty()) {
-                bestSurfaceView = candidate;
+                blastSv.add(candidate);
+            } else if (candidate.contains("SurfaceView[")) {
+                otherSv.add(candidate);
             } else if (candidate.startsWith("VRI-" + packageName + "/")) {
-                bestVri = candidate;
+                vri.add(candidate);
             } else if (candidate.contains(packageName + "/")) {
-                bestLegacy = candidate;
+                legacy.add(candidate);
             }
         }
-        if (!bestSurfaceView.isEmpty()) return bestSurfaceView;
-        if (!bestVri.isEmpty()) return bestVri;
-        return bestLegacy;
+        sortByLayerIdDesc(blastSv);
+        sortByLayerIdDesc(otherSv);
+        sortByLayerIdDesc(vri);
+        sortByLayerIdDesc(legacy);
+
+        List<String> ordered = new ArrayList<>(blastSv.size() + otherSv.size() + vri.size() + legacy.size());
+        ordered.addAll(blastSv);
+        ordered.addAll(otherSv);
+        ordered.addAll(vri);
+        ordered.addAll(legacy);
+        return ordered;
+    }
+
+    private static void sortByLayerIdDesc(List<String> layers) {
+        if (layers.size() <= 1) return;
+        layers.sort((a, b) -> Long.compare(extractLayerId(b), extractLayerId(a)));
+    }
+
+    private static long extractLayerId(String layerName) {
+        Matcher m = LAYER_ID_PATTERN.matcher(layerName);
+        if (m.find()) {
+            try {
+                return Long.parseLong(m.group(1));
+            } catch (NumberFormatException ignored) {}
+        }
+        return -1L;
     }
 
     private static String unwrapRequestedLayerName(String line) {
@@ -792,20 +1033,21 @@ public final class FpsOverlayService extends Service {
             int pIdx = s.indexOf(" parentId=");
             if (pIdx > 0) {
                 s = s.substring(0, pIdx);
-            } else if (s.endsWith("}")) {
-                s = s.substring(0, s.length() - 1);
+            } else {
+                int spIdx = s.indexOf(" !handle");
+                if (spIdx > 0) {
+                    s = s.substring(0, spIdx);
+                } else if (s.endsWith("}")) {
+                    s = s.substring(0, s.length() - 1);
+                }
             }
         }
         return s.trim();
     }
 
-    /**
-     * Computes snappy real-time foreground FPS using a tight 450ms sliding hardware timestamp window.
-     * Drops cleanly to {@code 0f} within 520ms when rendering halts, avoiding 1s+ ghost latency.
-     */
     public static LatencySample parseSurfaceFlingerLatency(String rawOutput, long nowNs, float fallbackDisplayHz) {
         if (rawOutput == null || rawOutput.trim().isEmpty()) {
-            return new LatencySample(false, 0f, -1f);
+            return new LatencySample(false, false, 0f, -1f);
         }
         String[] lines = rawOutput.split("\\r?\\n");
         long periodNs = -1L;
@@ -821,7 +1063,7 @@ public final class FpsOverlayService extends Service {
                         continue;
                     }
                 } catch (NumberFormatException ignored) {
-                    return new LatencySample(false, 0f, -1f);
+                    return new LatencySample(false, false, 0f, -1f);
                 }
             }
             String[] cols = line.split("\\s+");
@@ -835,17 +1077,17 @@ public final class FpsOverlayService extends Service {
             }
         }
         if (periodNs <= 0L) {
-            return new LatencySample(false, 0f, -1f);
+            return new LatencySample(false, false, 0f, -1f);
         }
         float panelHz = (float) (1_000_000_000.0 / periodNs);
         if (presentTimes.isEmpty()) {
-            return new LatencySample(true, panelHz, 0f);
+            return new LatencySample(true, false, panelHz, 0f);
         }
 
         long latest = presentTimes.get(presentTimes.size() - 1);
         long refNow = Math.max(nowNs, latest);
         if ((refNow - latest) > IDLE_CUTOFF_NS) {
-            return new LatencySample(true, panelHz, 0f);
+            return new LatencySample(true, true, panelHz, 0f);
         }
 
         long windowStart = refNow - SLIDING_WINDOW_NS;
@@ -860,7 +1102,7 @@ public final class FpsOverlayService extends Service {
             }
         }
         if (count == 0) {
-            return new LatencySample(true, panelHz, 0f);
+            return new LatencySample(true, true, panelHz, 0f);
         }
 
         float fps;
@@ -868,15 +1110,13 @@ public final class FpsOverlayService extends Service {
         boolean coversLeadingEdge = (firstInWin - windowStart) <= CONTINUOUS_EDGE_TOLERANCE_NS;
         boolean coversTrailingEdge = (refNow - lastInWin) <= CONTINUOUS_EDGE_TOLERANCE_NS;
         if (count >= 4 && coversLeadingEdge && coversTrailingEdge && spanNs >= 150_000_000L) {
-            // Continuous rendering across the full 500ms window: exact inter-frame cadence (no quantization jitter)
             fps = (float) (((count - 1) * 1_000_000_000.0) / spanNs);
         } else {
-            // Sparse UI updates, bursts, or deceleration: true frame count over window (never inflates 2 frames to 120 FPS)
             fps = (float) ((count * 1_000_000_000.0) / SLIDING_WINDOW_NS);
         }
 
         float ceiling = Math.max(panelHz, fallbackDisplayHz > 0f ? fallbackDisplayHz : 120f) + 2f;
         fps = Math.max(0f, Math.min(fps, ceiling));
-        return new LatencySample(true, panelHz, fps);
+        return new LatencySample(true, true, panelHz, fps);
     }
 }

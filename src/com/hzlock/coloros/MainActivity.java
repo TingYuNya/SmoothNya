@@ -786,16 +786,16 @@ public class MainActivity extends Activity {
 
         scrollView.addView(contentContainer);
 
-        // Soft bottom fade scrim behind floating capsule
+        // Subtle compact bottom fade scrim (keeps toggles crisp without gray veiling)
         bottomScrim = new View(this);
         GradientDrawable scrimBg = new GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{Color.TRANSPARENT, (colorBg & 0x00FFFFFF) | 0xCC000000, colorBg});
+                new int[]{Color.TRANSPARENT, (colorBg & 0x00FFFFFF) | 0x66000000, (colorBg & 0x00FFFFFF) | 0xD8000000});
         bottomScrim.setBackground(scrimBg);
         bottomScrim.setClickable(false);
         bottomScrim.setFocusable(false);
         rootView.addView(bottomScrim, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(96), Gravity.BOTTOM));
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(64), Gravity.BOTTOM));
 
         // Animated Sliding-Pill Floating Capsule Navigation Bar
         buildFloatingNavCapsule();
@@ -1418,7 +1418,7 @@ public class MainActivity extends Activity {
         swFpsOverlay.setOnCheckedChangeListener((sw, isChecked) -> onFpsOverlayToggled(isChecked));
         hudCard.addView(createHyperSwitchRow(
                 "实时帧率悬浮窗",
-                "顶部居中胶囊显示实时刷新率与前台 FPS（需 Shizuku / Root）",
+                "竖屏顶部居中 · 横屏自动左上角（需 Shizuku / Root）",
                 swFpsOverlay, true, false));
         hudCard.addView(createHairlineDivider(18));
 
@@ -1529,10 +1529,12 @@ public class MainActivity extends Activity {
                         FpsSessionStore.loadAllSessionsFromDir(FpsSessionStore.getSessionsDir(this));
                 handler.post(() -> {
                     savedSessions = updated;
-                    inspectedSession = saved;
+                    if (saved != null) {
+                        inspectedSession = saved;
+                    }
                     refreshMonitorTabFull();
                     Toast.makeText(this,
-                            saved != null ? "录制已保存（点击可导出 CSV 或复制战报）" : "采样时间过短，未保存",
+                            saved != null ? "录制已保存（点击可导出 CSV 或复制战报）" : "录制不足 1 秒，未保存",
                             Toast.LENGTH_LONG).show();
                 });
             });
@@ -1644,10 +1646,10 @@ public class MainActivity extends Activity {
         tvMonitorBigFps.setText(String.format(Locale.US, "%.1f%s", st.avgFps, unit));
         tvMonitorBigFps.setTextColor(FpsOverlayService.colorForRate(Math.round(st.avgFps)));
 
-        SimpleDateFormat sdf = new SimpleDateFormat("MM-dd HH:mm", Locale.US);
+        SimpleDateFormat sdf = new SimpleDateFormat("HH:mm", Locale.US);
         String pkg = st.dominantPackage.isEmpty() ? "全局画面" : shortPkgLabel(st.dominantPackage);
-        tvMonitorSub.setText("回看记录 · " + pkg + " · " + sdf.format(new Date(rec.startTimeMs))
-                + " · 时长 " + FpsSessionStore.formatDuration(st.durationMs));
+        tvMonitorSub.setText("回看 · " + pkg + " · " + sdf.format(new Date(rec.startTimeMs))
+                + " · " + FpsSessionStore.formatDuration(st.durationMs));
 
         dashboardChart.applyTheme(darkMode, colorAccent);
         dashboardChart.setSamples(rec.samples, Math.max(60f, st.avgDisplayHz));
@@ -1993,7 +1995,7 @@ public class MainActivity extends Activity {
         }
         if (bottomScrim != null) {
             FrameLayout.LayoutParams scLp = (FrameLayout.LayoutParams) bottomScrim.getLayoutParams();
-            int targetH = insetBottomPx + dp(94);
+            int targetH = insetBottomPx + dp(62);
             if (scLp.height != targetH) {
                 scLp.height = targetH;
                 bottomScrim.setLayoutParams(scLp);

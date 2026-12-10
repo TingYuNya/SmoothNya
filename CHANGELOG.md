@@ -43,11 +43,17 @@
   - 新增 `ncnn_upscaler.cpp` 与 `NativeNeuralSrBridge`：支持 `FSRCNN-2x` / `ESPCN-2x` / `FSRCNNX-2x`（BT.709 亮度通道 + Catmull-Rom 色度重建），支持可选 `-DSMOOTHNYA_NCNN_DIR` 接入 BSD-3-Clause Tencent `ncnn` Vulkan FP16 与零外部依赖 C++17 回退运行时，启用前强制 `benchmarkModelMs()` 耗时与 NaN/Inf 数值完整性门控。
   - 新增 `optical_flow_fg.cpp`、`NativeFrameGenBridge` 与 `com.hzlock.coloros.core.framegen`：100% 原创 clean-room GPL-3.0 3 级高斯金字塔 + 双向 SAD/Lucas-Kanade 亚像素光流 + 前后一致性遮挡掩膜 + 256-bin 直方图切镜旁路 + 8x8 FNV-1a 重复帧过滤 + 前向 Splatting 运动补偿合成 + Mali subgroup-16 安全计算着色器描述符 + 5 指标真实帧率分离（`sourceFps` / `captureFps` / `generatedFps` / `presentedFps` / `displayHz`）+ 延迟/抖动/光流失败/温控自动熔断；与刷新率及超分模块完全解耦隔离，明确禁止简单线性混合冒充插帧。
   - 新增技术文档 [`FRAME_GENERATION.md`](FRAME_GENERATION.md)。
-- **纯粹聚焦「刷新率 · 监控 · 设置」3 标签弹性悬浮药囊、折叠屏画廊排版与实时 FPS 曲线录制导出**：
-  - 从界面彻底移除「外部录屏超分」与「全局分辨率缩放」等低频复杂入口，聚焦高频核心体验：3 标签底部悬浮药囊（`刷新率` / `监控` / `设置`），`刷新率` 图标统一采用控制中心磁贴同款猫耳耳机 `Hz` 徽标，并为药囊指示滑块加入弹性过冲滑动、微拉伸、图标弹跳、颜色渐变与方向性切页动效。
+- **纯粹聚焦「刷新率 · 监控 · 设置」3 标签弹性悬浮药囊、折叠屏画廊排版、实时 FPS 曲线录制导出与极致瘦身（`~900 KB`）**：
+  - 从界面彻底移除「外部录屏超分」与「全局分辨率缩放」等低频复杂入口，并从发布包解耦未使用的 `:native-gfx` 原生 `.so` 与多余 `kotlin-stdlib` 依赖，发布 APK 体积由 `5.55 MB` 大幅瘦身至 **`921,005` 字节（约 `900 KB`，0 个 `.so` 文件）**，冷启动提速至 `232 ms`；`:native-gfx` C++17 模块源码与独立单元测试保留在仓库供后续扩展。
+  - 聚焦高频核心体验：3 标签底部悬浮药囊（`刷新率` / `监控` / `设置`），`刷新率` 图标统一采用控制中心磁贴同款猫耳耳机 `Hz` 徽标，并为药囊指示滑块加入弹性过冲滑动、微拉伸、图标弹跳、颜色渐变与方向性切页动效；优化底部渐变遮罩高度与透明度，避免灰蒙遮挡卡片开关。
   - 针对折叠屏展开态（如 OPPO Find N6 `2248x2480`）优化为 600dp 居中画廊排版、横向通栏状态卡与四列刷新率档位行，消除旧版双栏留白与顶边不齐问题。
-  - 新增「帧率监控」主标签页（`FpsChartView` + `FpsSessionStore`）并大幅提速 `FpsOverlayService` 至 `280 ms` 实时采样 + `500 ms` 稀疏帧安全滑窗（始终显示实时数字如 `120 FPS` / `0 FPS`，不再显示「静止」或误报稀疏帧）；支持悬浮窗开关实时 FPS 波形曲线、电池温度显示、后台对局帧率录制（自动统计平均帧 / 1% Low / 最低帧 / 峰值温度）、应用内历史曲线回放、一键导出 UTF-8 BOM CSV 至 `Download/SmoothNya/` 及复制战报。
-  - 「设置」页精简为「基础免权（小白开箱即用） / Shizuku 常态化授权 / Root 常态化授权（默认关闭，持久化记忆）」三档，配合一键写入持久权限、快捷磁贴、一键恢复默认与极简版「设备信息与反馈」页。
+  - 新增「帧率监控」主标签页（`FpsChartView` + `FpsSessionStore`）并深度加固 `FpsOverlayService`：
+    - `280 ms` 实时采样 + `500 ms` 稀疏帧安全滑窗（始终显示实时数字如 `120 FPS` / `0 FPS`，不再显示「静止」或误报稀疏帧）。
+    - 多候选 SurfaceFlinger 图层回退探测（优先读取 `mCurrentFocus` 与高优先级 `SurfaceView(BLAST)` / `VRI-` 新图层，自动跳过仅返回 8 字节空头的父容器层，根治 `0.0 FPS` 锁死）。
+    - 录制期间自动提升为静默 `specialUse` 前台服务并消除 `onPause` 竞态，彻底解决切至游戏/桌面后台录制被 ColorOS 冻结成 `00:00` 的问题；新增不足 1 秒 / 3 个样本自动过滤，拒绝产生无效 `00:00` 垃圾记录。
+    - 悬浮窗支持**竖屏顶部居中、横屏（`ROTATION_90` / `ROTATION_270`）自动移至左上角**且避开状态栏时钟；支持实时波形曲线开关、电池温度显示、应用内历史曲线回放、一键导出 UTF-8 BOM CSV 至 `Download/SmoothNya/` 及复制战报。
+    - 修正 `FpsChartView` 右侧端点圆点与 `0` 刻度重叠问题，以及窄外屏回放副标题截断时长的问题。
+  - 「设置」页精简为「基础免权（小白开箱即用） / Shizuku 常态化授权 / Root 常态化授权（默认关闭，持久化记忆）」三档，配合一键写入持久权限、快捷磁贴、一键恢复默认与纯 Java 极简版「设备信息与反馈」页（通过 Android SDK 原生读取 Vulkan / OpenGL ES 版本）。
 - **M10 — 完整兼容矩阵、更新日志与 CI 自动化升级**：
   - 新增 [`COMPATIBILITY.md`](COMPATIBILITY.md) 与 [`CHANGELOG.md`](CHANGELOG.md)。
   - 全面更新 [`README.md`](README.md) 与 [`.github/workflows/build.yml`](.github/workflows/build.yml)。

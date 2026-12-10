@@ -1,6 +1,5 @@
 plugins {
     id("com.android.application")
-    id("org.jetbrains.kotlin.android")
 }
 
 val envKeystorePath = System.getenv("KEYSTORE_PATH")
@@ -16,7 +15,6 @@ val resolvedKeyPass = System.getenv("KEY_PASS") ?: "android"
 android {
     namespace = "com.hzlock.coloros"
     compileSdk = 35
-    ndkVersion = "27.3.13750724"
 
     buildFeatures {
         buildConfig = true
@@ -66,10 +64,6 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
-    kotlinOptions {
-        jvmTarget = "17"
-    }
-
     lint {
         abortOnError = false
         checkReleaseBuilds = false
@@ -82,7 +76,6 @@ android {
 
 dependencies {
     implementation(project(":core"))
-    implementation(project(":native-gfx"))
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
     testImplementation("org.mockito:mockito-core:5.14.2")

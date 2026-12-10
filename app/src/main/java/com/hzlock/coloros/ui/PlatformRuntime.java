@@ -74,11 +74,6 @@ import com.hzlock.coloros.core.superres.SuperResolutionEngine;
 import com.hzlock.coloros.core.vendor.DeviceIdentity;
 import com.hzlock.coloros.core.vendor.LegacyOplusHostBridge;
 import com.hzlock.coloros.core.vendor.VendorRegistry;
-import com.hzlock.coloros.nativegfx.GpuCapabilities;
-import com.hzlock.coloros.nativegfx.NativeFrameGenBridge;
-import com.hzlock.coloros.nativegfx.NativeGfxBridge;
-import com.hzlock.coloros.nativegfx.NativeNeuralSrBridge;
-import com.hzlock.coloros.nativegfx.NativeSrConfig;
 
 import java.io.File;
 import java.io.IOException;
@@ -318,7 +313,6 @@ public final class PlatformRuntime {
 
     private volatile EnhancementPreset requestedPreset = EnhancementPreset.AUTO_ENHANCE;
     private volatile SrConfig desiredSrConfig;
-    private volatile GpuCapabilities cachedGpuCapabilities;
     private volatile DeviceCapabilities cachedDeviceCapabilities;
     private volatile DeviceIdentity cachedDeviceIdentity;
     private volatile VendorRegistry.VendorResolution cachedVendorResolution;
@@ -491,15 +485,6 @@ public final class PlatformRuntime {
         this.superResolutionEngine = SuperResolutionEngine.builder()
                 .captureSource(createInterceptingCaptureSource())
                 .presentationSink(new SafeNoOpPresentationSink(appContext))
-                .vulkanBackend(new NativeSpatialGpuBackend(
-                        GpuProcessingBackend.BackendType.VULKAN_COMPUTE,
-                        NativeSrConfig.BackendPreference.FORCE_VULKAN,
-                        cacheDir))
-                .glesBackend(new NativeSpatialGpuBackend(
-                        GpuProcessingBackend.BackendType.OPENGLES,
-                        NativeSrConfig.BackendPreference.FORCE_GLES,
-                        cacheDir))
-                .neuralBackend(new NativeNeuralGpuBackend())
                 .stateListener((prev, next, telemetry) -> {
                     appendTrace("SR " + prev + " -> " + next + " (" + telemetry.getActivePath()
                             + "/" + telemetry.getActiveAlgorithm() + ": " + telemetry.getLastStatusReason() + ")");
@@ -517,7 +502,7 @@ public final class PlatformRuntime {
         } catch (Throwable ignored) {}
 
         this.frameGenerationEngine = FrameGenerationEngine.builder()
-                .synthesisBackend(new NativeOrJvmOpticalFlowBackend())
+                .synthesisBackend(new PyramidalOpticalFlowSynthesizer())
                 .initialDisplayHz(initHz)
                 .stateListener((prev, curr, telemetry) -> {
                     appendTrace("FrameGen " + prev + " -> " + curr
@@ -1045,20 +1030,10 @@ public final class PlatformRuntime {
         } else {
             this.cachedCompatMatch = CompatDatabase.MatchResult.noMatch();
         }
-        this.cachedGpuCapabilities = NativeGfxBridge.probeGpuCapabilities();
         if (ctx != null && androidRuntime) {
             syncDisplayBaselineAndFoldableState(ctx);
             syncFoldableCoordinatorFromContext(ctx);
         }
-    }
-
-    public GpuCapabilities getGpuCapabilities() {
-        GpuCapabilities caps = cachedGpuCapabilities;
-        if (caps == null) {
-            caps = NativeGfxBridge.probeGpuCapabilities();
-            cachedGpuCapabilities = caps;
-        }
-        return caps;
     }
 
     public DeviceCapabilities getDeviceCapabilities() {
@@ -1173,16 +1148,6 @@ public final class PlatformRuntime {
         } else {
             sb.append("CompatDB: NO_MATCH (entries=").append(compatDatabase.size()).append(")\n");
         }
-
-        GpuCapabilities gpu = getGpuCapabilities();
-        sb.append("NativeGfx: loaded=").append(NativeGfxBridge.isNativeLoaded())
-                .append(" ver=").append(NativeGfxBridge.getVersion())
-                .append(" vendor=").append(gpu.vendor)
-                .append(" vk=").append(gpu.vulkanAvailable ? (gpu.vulkanMajor + "." + gpu.vulkanMinor + "." + gpu.vulkanPatch) : "N/A")
-                .append(" gles=").append(gpu.glesAvailable ? (gpu.glesMajor + "." + gpu.glesMinor) : "N/A")
-                .append(" fp16=").append(gpu.shaderFloat16)
-                .append(" ahb=").append(gpu.ahbExternalMemory)
-                .append(" rec=").append(gpu.recommendedBackend).append("\n");
 
         sb.append("Backends:\n");
         for (BackendReport r : backendManager.getReports()) {
@@ -1788,301 +1753,6 @@ public final class PlatformRuntime {
             } catch (NumberFormatException ignored) {}
         }
         return 0;
-    }
-
-    /**
-     * Native spatial GPU backend bridging {@link NativeGfxBridge} into {@link SuperResolutionEngine}.
-     */
-    private static final class NativeSpatialGpuBackend implements GpuProcessingBackend {
-        private final BackendType backendType;
-        private final NativeSrConfig.BackendPreference pref;
-        private final String cacheDir;
-        private volatile long pipelineHandle = 0L;
-
-        NativeSpatialGpuBackend(
-                BackendType backendType,
-                NativeSrConfig.BackendPreference pref,
-                String cacheDir) {
-            this.backendType = backendType;
-            this.pref = pref;
-            this.cacheDir = cacheDir;
-        }
-
-        @Override
-        public BackendCapabilities probeCapabilities() {
-            GpuCapabilities gpu = NativeGfxBridge.probeGpuCapabilities();
-            boolean available = NativeGfxBridge.isNativeLoaded()
-                    && (backendType == BackendType.VULKAN_COMPUTE
-                            ? gpu.supportsVulkanSr()
-                            : gpu.supportsGlesSr());
-            BackendCapabilities.Builder b = BackendCapabilities.builder(
-                            backendType,
-                            backendType == BackendType.VULKAN_COMPUTE
-                                    ? ("Vulkan " + gpu.vulkanMajor + "." + gpu.vulkanMinor + " Compute")
-                                    : ("OpenGL ES " + gpu.glesMajor + "." + gpu.glesMinor))
-                    .available(available)
-                    .supportsAhbZeroCopy(gpu.ahbExternalMemory || gpu.eglAndroidImageNativeBuffer)
-                    .supportsFp16(gpu.shaderFloat16 || gpu.glesColorBufferHalfFloat)
-                    .algorithms(
-                            SrAlgorithm.BILINEAR,
-                            SrAlgorithm.BICUBIC,
-                            SrAlgorithm.LANCZOS,
-                            SrAlgorithm.AMD_CAS,
-                            SrAlgorithm.AMD_FSR1);
-            if (gpu.supportsAnime4kSignedIntermediate()) {
-                b.addAlgorithm(SrAlgorithm.ANIME4K);
-            }
-            return b.build();
-        }
-
-        @Override
-        public InitResult initialize(SrConfig config, SrAlgorithm activeAlgorithm) {
-            release();
-            if (!NativeGfxBridge.isNativeLoaded()) {
-                return InitResult.failed(backendType.name(), "libsmoothnya_gfx.so unavailable");
-            }
-            NativeSrConfig nativeCfg = new NativeSrConfig.Builder()
-                    .setAlgorithm(mapAlgorithm(activeAlgorithm))
-                    .setBackendPreference(pref)
-                    .setSourceSize(config.getInputWidth(), config.getInputHeight())
-                    .setTargetSize(config.getOutputWidth(), config.getOutputHeight())
-                    .setSharpness(config.getSharpness())
-                    .build();
-            long h = NativeGfxBridge.initPipeline(nativeCfg, cacheDir);
-            if (h == 0L) {
-                return InitResult.shaderCompileFailed(backendType.name(), "Native pipeline init failed");
-            }
-            this.pipelineHandle = h;
-            return InitResult.ok(probeCapabilities().getBackendName());
-        }
-
-        @Override
-        public ProcessResult processFrame(
-                FrameCaptureSource.CaptureFrame inputFrame,
-                SrConfig config,
-                SrAlgorithm activeAlgorithm) {
-            long h = this.pipelineHandle;
-            if (h == 0L) {
-                return ProcessResult.failed("Pipeline not initialized");
-            }
-            HardwareBuffer hb = inputFrame != null ? inputFrame.getHardwareBuffer() : null;
-            if (hb == null) {
-                return ProcessResult.ok(
-                        inputFrame != null ? inputFrame.getNativeFrameHandle() : null,
-                        config.getOutputWidth(),
-                        config.getOutputHeight(),
-                        0.5);
-            }
-            long startNs = System.nanoTime();
-            int code = NativeGfxBridge.processHardwareBuffer(h, hb, hb, inputFrame.getTimestampNs());
-            double elapsedMs = (System.nanoTime() - startNs) / 1_000_000.0;
-            if (code == NativeGfxBridge.PROCESS_OK_VULKAN
-                    || code == NativeGfxBridge.PROCESS_OK_GLES_FALLBACK) {
-                return ProcessResult.ok(hb, config.getOutputWidth(), config.getOutputHeight(), elapsedMs);
-            }
-            return ProcessResult.failed("Native process error code=" + code);
-        }
-
-        @Override
-        public void release() {
-            long h = this.pipelineHandle;
-            this.pipelineHandle = 0L;
-            if (h != 0L) {
-                NativeGfxBridge.releasePipeline(h);
-            }
-        }
-
-        private static NativeSrConfig.Algorithm mapAlgorithm(SrAlgorithm alg) {
-            return switch (alg) {
-                case BILINEAR -> NativeSrConfig.Algorithm.BILINEAR;
-                case BICUBIC -> NativeSrConfig.Algorithm.BICUBIC;
-                case LANCZOS -> NativeSrConfig.Algorithm.LANCZOS2;
-                case AMD_CAS -> NativeSrConfig.Algorithm.CAS;
-                case ANIME4K -> NativeSrConfig.Algorithm.ANIME4K;
-                default -> NativeSrConfig.Algorithm.FSR1;
-            };
-        }
-    }
-
-    /**
-     * Benchmark-gated native lightweight neural SR backend wrapping {@link NativeNeuralSrBridge}.
-     */
-    private static final class NativeNeuralGpuBackend implements GpuProcessingBackend {
-        private volatile long sessionHandle = 0L;
-
-        @Override
-        public BackendCapabilities probeCapabilities() {
-            boolean loaded = NativeNeuralSrBridge.isNativeLoaded();
-            return BackendCapabilities.builder(
-                            BackendType.NEURAL_NCNN,
-                            NativeNeuralSrBridge.isNcnnLinked()
-                                    ? "NCNN Vulkan FP16 Neural SR"
-                                    : "Native C++17 Lightweight Neural SR")
-                    .available(loaded)
-                    .supportsNeuralRuntime(loaded)
-                    .supportsFp16(loaded)
-                    .algorithms(SrAlgorithm.FSRCNN, SrAlgorithm.ESPCN, SrAlgorithm.FSRCNNX)
-                    .build();
-        }
-
-        @Override
-        public double benchmarkAlgorithmMs(
-                SrAlgorithm algorithm,
-                int inputWidth,
-                int inputHeight,
-                int outputWidth,
-                int outputHeight) {
-            if (!NativeNeuralSrBridge.isNativeLoaded()) {
-                return Double.POSITIVE_INFINITY;
-            }
-            NativeNeuralSrBridge.Topology topo = mapTopology(algorithm);
-            long h = NativeNeuralSrBridge.createSession(topo, true, true, true, 16.67, 4);
-            if (h == 0L) {
-                return Double.POSITIVE_INFINITY;
-            }
-            try {
-                NativeNeuralSrBridge.NeuralBenchmarkReport rep = NativeNeuralSrBridge.benchmarkModel(
-                        h, topo, Math.min(320, inputWidth), Math.min(180, inputHeight), 16.67, 1, 2);
-                if (!rep.nativeExecuted || !rep.validOutput || rep.nanInfCount > 0) {
-                    return Double.POSITIVE_INFINITY;
-                }
-                return rep.measuredMs;
-            } finally {
-                NativeNeuralSrBridge.releaseSession(h);
-            }
-        }
-
-        @Override
-        public InitResult initialize(SrConfig config, SrAlgorithm activeAlgorithm) {
-            release();
-            if (!NativeNeuralSrBridge.isNativeLoaded()) {
-                return InitResult.failed("NEURAL_NCNN", "libsmoothnya_gfx.so unavailable");
-            }
-            NativeNeuralSrBridge.Topology topo = mapTopology(activeAlgorithm);
-            long h = NativeNeuralSrBridge.createSession(
-                    topo, true, true, config.isEnableNeuralBenchmarkGate(),
-                    config.getTargetFrameTimeBudgetMs(), 4);
-            if (h == 0L) {
-                return InitResult.failed("NEURAL_NCNN", "Neural session create failed");
-            }
-            this.sessionHandle = h;
-            return InitResult.ok(NativeNeuralSrBridge.getBackendName(h));
-        }
-
-        @Override
-        public ProcessResult processFrame(
-                FrameCaptureSource.CaptureFrame inputFrame,
-                SrConfig config,
-                SrAlgorithm activeAlgorithm) {
-            long h = this.sessionHandle;
-            if (h == 0L) {
-                return ProcessResult.failed("Neural session not initialized");
-            }
-            byte[] src = inputFrame != null ? inputFrame.getRgbaSampleBytes() : null;
-            if (src == null) {
-                return ProcessResult.ok(null, config.getOutputWidth(), config.getOutputHeight(), 4.0);
-            }
-            int sw = inputFrame.getWidth();
-            int sh = inputFrame.getHeight();
-            byte[] dst = new byte[sw * 2 * sh * 2 * 4];
-            long startNs = System.nanoTime();
-            int status = NativeNeuralSrBridge.upscaleRgba8(h, src, sw, sh, dst, sw * 2, sh * 2);
-            double elapsedMs = (System.nanoTime() - startNs) / 1_000_000.0;
-            if (status == NativeNeuralSrBridge.STATUS_OK) {
-                return ProcessResult.ok(dst, sw * 2, sh * 2, elapsedMs);
-            }
-            return ProcessResult.failed("Neural upscale failed status=" + status);
-        }
-
-        @Override
-        public void release() {
-            long h = this.sessionHandle;
-            this.sessionHandle = 0L;
-            if (h != 0L) {
-                NativeNeuralSrBridge.releaseSession(h);
-            }
-        }
-
-        private static NativeNeuralSrBridge.Topology mapTopology(SrAlgorithm alg) {
-            return switch (alg) {
-                case ESPCN -> NativeNeuralSrBridge.Topology.ESPCN_2X;
-                case FSRCNNX -> NativeNeuralSrBridge.Topology.FSRCNNX_2X;
-                default -> NativeNeuralSrBridge.Topology.FSRCNN_2X;
-            };
-        }
-    }
-
-    /**
-     * Optical-flow frame synthesis backend using native clean-room optical flow when loaded,
-     * falling back cleanly to {@link PyramidalOpticalFlowSynthesizer} (never simple linear blend!).
-     */
-    private static final class NativeOrJvmOpticalFlowBackend implements FrameSynthesisBackend {
-        private final PyramidalOpticalFlowSynthesizer jvmFallback = new PyramidalOpticalFlowSynthesizer();
-        private long nativeHandle = 0L;
-        private int lastW = 0;
-        private int lastH = 0;
-
-        @Override
-        public synchronized SynthesisOutcome synthesizeIntermediate(SynthesisRequest request) {
-            if (NativeFrameGenBridge.isNativeLoaded() && request != null) {
-                int w = request.getWidth();
-                int h = request.getHeight();
-                if (nativeHandle == 0L || lastW != w || lastH != h) {
-                    releaseNative();
-                    nativeHandle = NativeFrameGenBridge.createSession(
-                            w, h, 8, 4,
-                            request.getSceneCutThreshold(),
-                            request.getDuplicateDiffThreshold(),
-                            request.getOcclusionThreshold());
-                    lastW = w;
-                    lastH = h;
-                }
-                if (nativeHandle != 0L) {
-                    byte[] out = new byte[w * h * 4];
-                    NativeFrameGenBridge.SynthesisReport rep = NativeFrameGenBridge.synthesizeIntermediateRgba8(
-                            nativeHandle,
-                            request.getPrevRgba(),
-                            request.getCurrRgba(),
-                            out,
-                            w,
-                            h,
-                            request.getAlpha());
-                    if (rep.nativeExecuted && rep.statusCode == NativeFrameGenBridge.STATUS_OK) {
-                        if (rep.sceneCutDetected) {
-                            return SynthesisOutcome.sceneCutBypass(
-                                    request.getCurrRgba(), rep.histogramDistance, rep.meanFrameDiff, rep.elapsedMs);
-                        }
-                        if (rep.duplicateFrameDetected) {
-                            return SynthesisOutcome.duplicateBypass(
-                                    request.getCurrRgba(), rep.meanFrameDiff, rep.elapsedMs);
-                        }
-                        return new SynthesisOutcome(
-                                true, rep.synthesized, false, false, out,
-                                rep.occlusionRatio, rep.histogramDistance, rep.meanFrameDiff,
-                                rep.meanFlowMagnitude, rep.elapsedMs, false, rep.reason);
-                    }
-                }
-            }
-            return jvmFallback.synthesizeIntermediate(request);
-        }
-
-        @Override
-        public synchronized void resetTemporalState() {
-            jvmFallback.resetTemporalState();
-        }
-
-        @Override
-        public synchronized void release() {
-            releaseNative();
-            jvmFallback.release();
-        }
-
-        private void releaseNative() {
-            if (nativeHandle != 0L) {
-                NativeFrameGenBridge.releaseSession(nativeHandle);
-                nativeHandle = 0L;
-            }
-        }
     }
 
     /**

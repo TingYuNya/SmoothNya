@@ -402,7 +402,24 @@ public class PlatformIntegrationTest {
         FpsOverlayService.LatencySample sSparse = FpsOverlayService.parseSurfaceFlingerLatency(
                 sparseRaw, sparseBase + 50_000_000L, 120f);
         assertTrue(sSparse.validHeader);
+        assertTrue(sSparse.hasTimestamps);
         assertEquals(4f, sSparse.fps, 0.5f);
+
+        // Header-only 8-byte response from empty WindowState container -> hasTimestamps=false so fallback probes next candidate!
+        FpsOverlayService.LatencySample sEmpty = FpsOverlayService.parseSurfaceFlingerLatency("8333333\n", nowNs, 120f);
+        assertTrue(sEmpty.validHeader);
+        assertFalse(sEmpty.hasTimestamps);
+
+        // Multi-candidate ordering: newest layer ID first + VRI ahead of legacy WindowState container
+        String multiList = "RequestedLayerState{3c03bbf com.android.launcher/com.android.launcher.Launcher#21129 parentId=58}\n"
+                + "RequestedLayerState{VRI-com.android.launcher/com.android.launcher.Launcher#41000 parentId=21129}\n"
+                + "RequestedLayerState{VRI-com.android.launcher/com.android.launcher.Launcher#42998 parentId=21129}\n";
+        List<String> cands = FpsOverlayService.pickCandidateLayersForPackage(multiList, "com.android.launcher");
+        assertEquals(3, cands.size());
+        assertEquals("VRI-com.android.launcher/com.android.launcher.Launcher#42998", cands.get(0));
+        assertEquals("VRI-com.android.launcher/com.android.launcher.Launcher#41000", cands.get(1));
+        assertEquals("org.telegram.messenger",
+                FpsOverlayService.extractPackageName("  mCurrentFocus=Window{aa68f33 u0 org.telegram.messenger/org.telegram.ui.LaunchActivity}"));
     }
 
     @Test

@@ -1,9 +1,12 @@
 package com.hzlock.coloros.ui;
 
 import android.app.Activity;
+import android.app.ActivityManager;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
+import android.content.pm.ConfigurationInfo;
+import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.os.Build;
 import android.os.Bundle;
@@ -23,8 +26,6 @@ import com.hzlock.coloros.ShizukuBridge;
 import com.hzlock.coloros.core.engine.DeviceCapabilities;
 import com.hzlock.coloros.core.governor.TelemetrySnapshot;
 import com.hzlock.coloros.core.permission.BackendId;
-import com.hzlock.coloros.nativegfx.GpuCapabilities;
-import com.hzlock.coloros.nativegfx.NativeGfxBridge;
 
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
@@ -158,9 +159,7 @@ public class DeviceCompatActivity extends Activity {
 
         PlatformRuntime rt = PlatformRuntime.getInstance(this);
         DeviceCapabilities caps = rt.getDeviceCapabilities();
-        GpuCapabilities gpu = rt.getGpuCapabilities();
         TelemetrySnapshot tel = rt.sampleTelemetryAndEvaluate(this);
-        PlatformRuntime.EffectiveRuntimeState eff = rt.getEffectiveRuntimeState();
         Display disp = HyperUiKit.getActiveDisplaySafe(this);
 
         String authLabel;
@@ -219,15 +218,8 @@ public class DeviceCompatActivity extends Activity {
         HyperUiKit.addKeyValueRow(this, palette, gfxCard, "屏幕特性", ltpoText);
         gfxCard.addView(HyperUiKit.createHairlineDivider(this, palette, 0));
 
-        String gpuText = "未探测";
-        if (gpu != null) {
-            String api = gpu.vulkanAvailable
-                    ? ("Vulkan " + gpu.vulkanMajor + "." + gpu.vulkanMinor)
-                    : (gpu.glesAvailable ? ("GLES " + gpu.glesMajor + "." + gpu.glesMinor) : "N/A");
-            String name = (gpu.deviceName != null && !gpu.deviceName.isEmpty()) ? gpu.deviceName : gpu.vendor.name();
-            gpuText = name + " · " + api;
-        }
-        HyperUiKit.addKeyValueRow(this, palette, gfxCard, "GPU 与加速", gpuText);
+        String gpuText = readGraphicsApiSummary();
+        HyperUiKit.addKeyValueRow(this, palette, gfxCard, "图形接口", gpuText);
         gfxCard.addView(HyperUiKit.createHairlineDivider(this, palette, 0));
 
         String tempText = TelemetrySnapshot.isAvailable(tel.getBatteryTempC())
@@ -261,6 +253,25 @@ public class DeviceCompatActivity extends Activity {
         fbCard.addView(btnCopy, cLp);
 
         contentContainer.addView(fbCard, HyperUiKit.cardMargin(this, 0, 16));
+    }
+
+    private String readGraphicsApiSummary() {
+        StringBuilder sb = new StringBuilder();
+        try {
+            PackageManager pm = getPackageManager();
+            if (pm != null && pm.hasSystemFeature(PackageManager.FEATURE_VULKAN_HARDWARE_VERSION)) {
+                sb.append("Vulkan");
+            }
+        } catch (Throwable ignored) {}
+        try {
+            ActivityManager am = (ActivityManager) getSystemService(Context.ACTIVITY_SERVICE);
+            ConfigurationInfo ci = am != null ? am.getDeviceConfigurationInfo() : null;
+            if (ci != null && ci.getGlEsVersion() != null) {
+                if (sb.length() > 0) sb.append(" · ");
+                sb.append("OpenGL ES ").append(ci.getGlEsVersion());
+            }
+        } catch (Throwable ignored) {}
+        return sb.length() > 0 ? sb.toString() : "标准图形硬件";
     }
 
     private void copyCleanReport() {

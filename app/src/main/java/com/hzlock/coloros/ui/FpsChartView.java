@@ -151,7 +151,7 @@ public final class FpsChartView extends View {
         float padTop = compactHud ? (3f * d) : (10f * d);
         float padBottom = compactHud ? (3f * d) : (12f * d);
         float padLeft = compactHud ? (2f * d) : (4f * d);
-        float padRight = compactHud ? (2f * d) : (32f * d);
+        float padRight = compactHud ? (2f * d) : (42f * d);
         float plotW = Math.max(1f, w - padLeft - padRight);
         float plotH = Math.max(1f, h - padTop - padBottom);
 
@@ -165,7 +165,7 @@ public final class FpsChartView extends View {
             canvas.drawLine(padLeft, y, padLeft + plotW, y, gridPaint);
             if (!compactHud) {
                 String txt = String.valueOf(Math.round(mark));
-                canvas.drawText(txt, padLeft + plotW + (6f * d), y + (3.5f * d), labelPaint);
+                canvas.drawText(txt, padLeft + plotW + (11f * d), y + (3.5f * d), labelPaint);
             }
         }
 
