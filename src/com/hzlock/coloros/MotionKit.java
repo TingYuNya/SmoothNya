@@ -156,7 +156,7 @@ public final class MotionKit {
     }
 
     /**
-     * Smooth numeric roll for live Hz readout (e.g. 60 -> 120) with subtle uniform pulse.
+     * Direct, jitter-free numeric update for live Hz readout (no scale pulse or rolling shake).
      */
     public static void animateHzNumber(final TextView tv, int fromHz, final int toHz) {
         if (tv == null) return;
@@ -164,26 +164,10 @@ public final class MotionKit {
         if (prev instanceof ValueAnimator) {
             ((ValueAnimator) prev).cancel();
         }
-        if (fromHz <= 0 || fromHz == toHz || isReducedMotion(tv.getContext())) {
-            tv.setText(String.valueOf(toHz));
-            return;
-        }
-        ValueAnimator va = ValueAnimator.ofInt(fromHz, toHz);
-        va.setDuration(210);
-        va.setInterpolator(EXPO_OUT);
-        va.addUpdateListener(a -> tv.setText(String.valueOf((int) a.getAnimatedValue())));
-        tv.setTag(TAG_NUMBER_ANIM, va);
-        va.start();
-
         tv.animate().cancel();
-        tv.setScaleX(0.95f);
-        tv.setScaleY(0.95f);
-        tv.animate()
-                .scaleX(1f)
-                .scaleY(1f)
-                .setDuration(200)
-                .setInterpolator(EXPO_OUT)
-                .start();
+        tv.setScaleX(1f);
+        tv.setScaleY(1f);
+        tv.setText(String.valueOf(toHz));
     }
 
     /**

@@ -95,6 +95,8 @@ public class BrightnessGuardService extends Service {
 
     private volatile boolean screenInteractive = true;
     private volatile long lastSelfWriteUptimeMs = 0L;
+    private int lastDisplayPhysicalW = -1;
+    private int lastDisplayPhysicalH = -1;
     private boolean observerRegistered = false;
     private boolean receiverRegistered = false;
     private boolean foregroundPromoted = false;
@@ -178,11 +180,39 @@ public class BrightnessGuardService extends Service {
 
         @Override
         public void onDisplayChanged(int displayId) {
-            if (screenInteractive && Prefs.isBrightnessLockEnabled(BrightnessGuardService.this)) {
+            if (!screenInteractive || !Prefs.isBrightnessLockEnabled(BrightnessGuardService.this)) {
+                return;
+            }
+            // Only re-assert on real physical screen switch (e.g. foldable inner <-> outer),
+            // never on routine refresh-rate ticks or our own brightness writes.
+            if (didPhysicalDisplaySizeChange()) {
                 scheduleWakeAndDisplaySettle();
             }
         }
     };
+
+    private boolean didPhysicalDisplaySizeChange() {
+        try {
+            if (displayManager == null) return false;
+            android.view.Display d = displayManager.getDisplay(android.view.Display.DEFAULT_DISPLAY);
+            if (d == null) return false;
+            android.view.Display.Mode mode = d.getMode();
+            if (mode == null) return false;
+            int w = mode.getPhysicalWidth();
+            int h = mode.getPhysicalHeight();
+            if (lastDisplayPhysicalW < 0 || lastDisplayPhysicalH < 0) {
+                lastDisplayPhysicalW = w;
+                lastDisplayPhysicalH = h;
+                return false;
+            }
+            if (w != lastDisplayPhysicalW || h != lastDisplayPhysicalH) {
+                lastDisplayPhysicalW = w;
+                lastDisplayPhysicalH = h;
+                return true;
+            }
+        } catch (Throwable ignored) {}
+        return false;
+    }
 
     // =========================================================================
     // Public Static API

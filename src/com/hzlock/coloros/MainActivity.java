@@ -525,7 +525,11 @@ public class MainActivity extends Activity {
     private void onDisplayEnvironmentChanged() {
         rebuildRateGridIfNeeded(false);
         if (rootView != null && rootView.getWidth() > 0) {
-            applyResponsiveLayout(rootView.getWidth(), true);
+            int curW = rootView.getWidth();
+            if (curW != lastAppliedWidthPx) {
+                boolean widthChanged = (lastAppliedWidthPx > 0 && Math.abs(curW - lastAppliedWidthPx) > dp(40));
+                applyResponsiveLayout(curW, widthChanged);
+            }
         }
         updateLiveDisplayReadout();
     }
@@ -2638,6 +2642,8 @@ public class MainActivity extends Activity {
 
     private void applyResponsiveLayout(int liveWidthPx, boolean animate) {
         if (rootView == null || contentContainer == null || topBar == null || liveWidthPx <= 0) return;
+        boolean widthSignificantlyChanged =
+                (lastAppliedWidthPx > 0 && Math.abs(liveWidthPx - lastAppliedWidthPx) > dp(40));
         lastAppliedWidthPx = liveWidthPx;
         int safeWidthPx = Math.max(1, liveWidthPx - insetLeftPx - insetRightPx);
         float widthDp = safeWidthPx / getResources().getDisplayMetrics().density;
@@ -2721,7 +2727,7 @@ public class MainActivity extends Activity {
             tvLiveHz.setTextSize(46);
         }
 
-        if (animate && tabBodyHost != null) {
+        if (animate && widthSignificantlyChanged && tabBodyHost != null) {
             MotionKit.animateFoldOrResizeSettle(new View[]{pageHeaderBlock, tabBodyHost}, this);
         }
     }
@@ -2853,7 +2859,6 @@ public class MainActivity extends Activity {
 
         MotionKit.attachPressFeedback(tile, 0.96f);
         tile.setOnClickListener(v -> {
-            v.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK);
             Prefs.setTargetRateId(this, chosenRate);
             applyGlobalRateAndRefreshUi(chosenRate);
         });
