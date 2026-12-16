@@ -15,6 +15,7 @@ import java.io.BufferedReader;
 import java.io.InputStreamReader;
 import java.lang.reflect.Method;
 import java.util.Locale;
+import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -633,14 +634,14 @@ public final class BrightnessLockController {
         }
         if (hasPrivilegedShell(ctx)) {
             StringBuilder cmd = new StringBuilder();
-            if (origInt > 0) {
+            if (origInt > 0 && origInt <= 65535) {
                 cmd.append("settings put system screen_brightness ").append(origInt).append("; ");
             }
             if (origMode == Settings.System.SCREEN_BRIGHTNESS_MODE_AUTOMATIC
                     || origMode == Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL) {
                 cmd.append("settings put system screen_brightness_mode ").append(origMode).append("; ");
             }
-            if (origExtraDim >= 0) {
+            if (origExtraDim == 0 || origExtraDim == 1) {
                 cmd.append("settings put secure reduce_bright_colors_activated ").append(origExtraDim);
             }
             if (cmd.length() > 0) {
@@ -714,15 +715,30 @@ public final class BrightnessLockController {
             p = new ProcessBuilder("su", "-c", shellCmd)
                     .redirectErrorStream(true)
                     .start();
-            StringBuilder sb = new StringBuilder();
-            try (BufferedReader br = new BufferedReader(new InputStreamReader(p.getInputStream()))) {
-                char[] buf = new char[512];
-                int n;
-                while ((n = br.read(buf)) != -1 && sb.length() < 8192) {
-                    sb.append(buf, 0, n);
-                }
+            try {
+                p.getOutputStream().close();
+            } catch (Throwable ignored) {}
+            final Process proc = p;
+            final StringBuilder sb = new StringBuilder();
+            Thread reader = new Thread(() -> {
+                try (BufferedReader br = new BufferedReader(new InputStreamReader(proc.getInputStream()))) {
+                    char[] buf = new char[512];
+                    int n;
+                    while ((n = br.read(buf)) != -1 && sb.length() < 8192) {
+                        sb.append(buf, 0, Math.min(n, 8192 - sb.length()));
+                    }
+                } catch (Throwable ignored) {}
+            }, "smoothnya-su-drain");
+            reader.setDaemon(true);
+            reader.start();
+
+            boolean exited = p.waitFor(4L, TimeUnit.SECONDS);
+            if (!exited) {
+                p.destroyForcibly();
+                reader.join(300L);
+                return null;
             }
-            p.waitFor();
+            reader.join(500L);
             return p.exitValue() == 0 ? sb.toString() : null;
         } catch (Throwable ignored) {
             return null;

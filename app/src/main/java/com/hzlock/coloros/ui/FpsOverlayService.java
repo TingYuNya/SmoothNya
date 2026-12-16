@@ -764,7 +764,7 @@ public final class FpsOverlayService extends Service {
 
     private LatencySample probeLayerWithFallback() {
         String out = runPrivilegedShell(
-                "dumpsys SurfaceFlinger --latency \"" + sanitizeShellArg(cachedLayerName) + "\"");
+                "dumpsys SurfaceFlinger --latency " + quotePosixShellArg(cachedLayerName));
         LatencySample primary = parseSurfaceFlingerLatency(out, System.nanoTime(), liveDisplayHz);
         if (primary.validHeader && primary.hasTimestamps) {
             return primary;
@@ -774,7 +774,7 @@ public final class FpsOverlayService extends Service {
             for (String alt : cachedCandidateLayers) {
                 if (alt.equals(cachedLayerName)) continue;
                 String altOut = runPrivilegedShell(
-                        "dumpsys SurfaceFlinger --latency \"" + sanitizeShellArg(alt) + "\"");
+                        "dumpsys SurfaceFlinger --latency " + quotePosixShellArg(alt));
                 LatencySample altSample = parseSurfaceFlingerLatency(altOut, System.nanoTime(), liveDisplayHz);
                 if (altSample.validHeader && altSample.hasTimestamps) {
                     cachedLayerName = alt;
@@ -866,7 +866,7 @@ public final class FpsOverlayService extends Service {
         if (!pkg.equals(cachedTopPkg) || cachedLayerName.isEmpty()) {
             cachedTopPkg = pkg;
             String layersOut = runPrivilegedShell(
-                    "dumpsys SurfaceFlinger --list | grep -F \"" + sanitizeShellArg(pkg) + "\"");
+                    "dumpsys SurfaceFlinger --list | grep -F -- " + quotePosixShellArg(pkg));
             List<String> candidates = pickCandidateLayersForPackage(layersOut, pkg);
             cachedCandidateLayers = candidates;
             if (!candidates.isEmpty()) {
@@ -923,8 +923,16 @@ public final class FpsOverlayService extends Service {
         return 0xFFF87171;
     }
 
-    private static String sanitizeShellArg(String raw) {
-        return raw.replace("\"", "").replace("`", "").replace("$", "").replace(";", "");
+    /**
+     * Strict POSIX single-quote shell argument encoder: neutralizes $, backticks, backslashes,
+     * double quotes, semicolons, pipes, and strips NUL/CR/LF control characters.
+     */
+    public static String quotePosixShellArg(String raw) {
+        if (raw == null || raw.isEmpty()) {
+            return "''";
+        }
+        String cleaned = raw.replace("\0", "").replace("\r", "").replace("\n", "");
+        return "'" + cleaned.replace("'", "'\\''") + "'";
     }
 
     // =========================================================================

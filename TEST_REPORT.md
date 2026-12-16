@@ -11,14 +11,14 @@
 | JDK / Gradle / SDK | OpenJDK `17.0.20.1`, Gradle `8.11.1`, AGP `8.7.3`, Platform API `35`, Build-Tools `35.0.0` | PASS |
 | Native Toolchain | Android NDK `27.3.13750724`, CMake `3.31.6`, `-std=c++17 -O3 -Wall -Wextra` | PASS — **0 C++ compiler warnings** on `arm64-v8a` & `armeabi-v7a` |
 | ELF Dynamic Link Check | `llvm-readelf` on `libsmoothnya_gfx.so` (`arm64-v8a` & `armeabi-v7a`) | PASS — `libvulkan.so` is NOT in `DT_NEEDED` (loaded dynamically via `dlopen`); all JNI symbols exported |
-| Release APK Build | `powershell -ExecutionPolicy Bypass -File .\build.ps1` | PASS — `SmoothNya-Universal.apk` (`973,581` bytes, ~`951 KB`, **0 `.so` files**, `versionCode='11'`, `versionName='2.1.0'`) |
+| Release APK Build | `powershell -ExecutionPolicy Bypass -File .\build.ps1` | PASS — `SmoothNya-Universal.apk` (`974,211` bytes, ~`951 KB`, **0 `.so` files**, `versionCode='11'`, `versionName='2.1.0'`) |
 | APK Signature Check | `apksigner verify --print-certs .\SmoothNya-Universal.apk` | PASS — SHA-256 `148edb9bf30a3a96c00d1ac77cf7ed19a0387bbefead06306dc5a94c5e94841a` (exact match to persistent v1.4.x / v2.0.0 release keystore) |
 | APK Manifest Badging | `aapt2 dump badging .\SmoothNya-Universal.apk` | PASS — `com.hzlock.coloros`, `versionCode='11'`, `versionName='2.1.0'`, `minSdkVersion='28'`, `targetSdkVersion='35'`, `SmoothNya` / `丝滑喵` |
 | Physical ADB Live Verification | OPPO Find N6 `PLP120` (ColorOS 17 / Android 17 API 37, Shizuku authorized; outer `1140x2616` & unfolded inner `2248x2480`) | PASS — seamless `-r` upgrade over v1.4.4; cold start `232 ms` (outer) / `265 ms` (unfolded); animated sliding-pill 3-tab floating capsule (`刷新率` cat-ear Hz tile icon / `监控` / `设置`) verified visually with 0 crashes; multi-candidate SurfaceFlinger probing + `specialUse` Foreground Service background recording verified across apps (`com.android.launcher` 8s session `83.1 FPS` avg, 0 `00:00` records, `<1s` short-record guard verified); floating HUD auto-repositions to **Top-Left (`ROTATION_90` & `ROTATION_270`)** clear of status clock in landscape and **Top-Center** in portrait; pure-Java `DeviceCompatActivity` GPU readout (`Vulkan · OpenGL ES 3.2`) verified with 0 `.so` files; `Download/SmoothNya/SmoothNya_FPS_*.csv` UTF-8 BOM export verified with zero storage permission |
 
 ---
 
-## 2. Automated JUnit 4 Test Results (`97 / 97 Passed`)
+## 2. Automated JUnit 4 Test Results (`98 / 98 Passed`)
 
 Executed with:
 
@@ -29,7 +29,7 @@ Executed with:
 | Module | Test Suite | Tests | Failures | Errors | Skipped | Time |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
 | `:app` | `com.hzlock.coloros.LegacyBaselineRegressionTest` | 4 | 0 | 0 | 0 | 0.009s |
-| `:app` | `com.hzlock.coloros.PlatformIntegrationTest` | 9 | 0 | 0 | 0 | 0.165s |
+| `:app` | `com.hzlock.coloros.PlatformIntegrationTest` | 10 | 0 | 0 | 0 | 0.170s |
 | `:core` | `com.hzlock.coloros.core.compatdb.CompatDatabaseTest` | 3 | 0 | 0 | 0 | 0.144s |
 | `:core` | `com.hzlock.coloros.core.display.FoldableDisplayCoordinatorTest` | 4 | 0 | 0 | 0 | 0.014s |
 | `:core` | `com.hzlock.coloros.core.engine.FallbackAndRecoveryTest` | 7 | 0 | 0 | 0 | 0.143s |
@@ -41,7 +41,7 @@ Executed with:
 | `:core` | `com.hzlock.coloros.core.vendor.VendorAndRefreshEngineTest` | 10 | 0 | 0 | 0 | 0.149s |
 | `:native-gfx` | `com.hzlock.coloros.nativegfx.NativeFrameGenAndNeuralTest` | 3 | 0 | 0 | 0 | 0.012s |
 | `:native-gfx` | `com.hzlock.coloros.nativegfx.NativeGfxConfigTest` | 5 | 0 | 0 | 0 | 0.004s |
-| **TOTAL** | **13 Test Suites** | **97** | **0** | **0** | **0** | **4.830s** |
+| **TOTAL** | **13 Test Suites** | **98** | **0** | **0** | **0** | **4.850s** |
 
 ---
 
@@ -68,7 +68,8 @@ Executed with:
 | 17 | System reboot recovery (`BootReceiver` + persisted snapshots) | Covered (`FallbackAndRecoveryTest`, `BootReceiver.java` preserved) | Pending physical device verification |
 | 18 | Over-temperature hysteresis step-down & emergency bypass | Covered (`PerformanceGovernorTest` 9/9 + `FrameGenerationEngineTest` thermal kill-switch) | Pending physical device verification |
 | 19 | Full legacy `v1.4.4` regression | Covered (`LegacyBaselineRegressionTest`, `PlatformIntegrationTest`, zero legacy files deleted) | Verified live on Find N6 ColorOS 17 (`-r` upgrade with identical cert, `120 Hz` lock + ADFR zero-drop active, 0 crashes) |
-| 20 | Dedicated Brightness tab & anti-stealth-dim brightness lock (`BrightnessLockController` + `BrightnessGuardService` + `BrightnessTileService`) | Covered (`PlatformIntegrationTest` AOSP HLG curve round-trip, `255/4095/8191/16383` calibration + manual override, raw int drift detection, `dumpsys display` HBM boundary vs real thermal cap separation) | Pending physical device verification (ready for user self-test) |
+| 20 | Dedicated Brightness tab & anti-stealth-dim brightness lock (`BrightnessLockController` + `BrightnessGuardService` + `BrightnessTileService`) | Covered (`PlatformIntegrationTest` AOSP HLG curve round-trip, `255/4095/8191/16383` calibration + manual override, raw int drift detection, `dumpsys display` HBM boundary vs real thermal cap separation) | Pending full physical device matrix verification (user self-tested v2.1.0 on Find N6) |
+| 21 | Security hardening (POSIX single-quote shell encoding, Root 4s timeout + drained stdout, session ID path traversal guard, CSV formula neutralization) | Covered (`PlatformIntegrationTest.securityHardeningRejectsShellInjectionPathTraversalAndCsvFormulas`) | Verified via static audit, manifest check (0 `INTERNET`, `allowBackup=false`, `FLAG_IMMUTABLE`, `RECEIVER_NOT_EXPORTED`), and JUnit suite |
 
 ---
 

@@ -6,7 +6,7 @@
 
 ---
 
-## [2.1.0] - 2026-12-10
+## [2.1.0] - 2026-12-16
 
 新增独立的 **「亮度」主导航标签**（悬浮药囊升级为 4 标签：`刷新率` / `亮度` / `监控` / `设置`）与参考 `Tideo-Auto-Brightness` (MIT) / `Auto-Shine` (GPL-3.0) / AOSP `BrightnessUtils` (Apache-2.0) 重构的**跨厂商防偷降亮度锁定引擎**（`versionCode = 11`、`versionName = "2.1.0"`），保持约 `940 KB` 极简纯 Java 安装包与固定签名身份。
 
@@ -18,6 +18,16 @@
   - **AOSP HLG 感知曲线与 `dumpsys display` 底层硬件复核**：引入 AOSP `BrightnessUtils` HLG 对数曲线（滑块比例与系统亮度条 1:1 匹配）；当授权 Shizuku / Root 时，每 `1.8 s` 解析 `dumpsys display` 真实 `mScreenBrightness / mDisplayBrightness / mCurrentScreenBrightness` 与 `hbmTransitionPoint / brightnessMax / brightnessMaxReason / mAppliedLowPower`，专治 ColorOS 不改系统设置却暗中拉低面板亮度的软降亮，并以 `cmd display set-brightness` 强力拉回；同时准确区分常规 HBM 边界与真实硬件温控上限，绝不破坏系统硬件温控保护。
   - **独立策略开关与面板满程校准**：新增「底层硬件复核」「防应用窗口降亮（默认关闭，开启后挂载 HLG 校准的 `1×1` 不可触摸透明锚点）」「锁定期间禁用极暗（Extra Dim）」「面板亮度满程校准（自动 / `255 / 1023 / 2047 / 4095 / 8191 / 16383`）」与下拉控制中心 **「亮度锁定」快捷磁贴（`BrightnessTileService`）**。
   - **安全快照与干净还原**：锁定前自动快照原亮度模式、原亮度值与极暗开关；关闭锁亮度、点击通知栏「解锁并恢复」或使用「设置 -> 一键恢复默认设置」时忠实恢复原设置；支持随「开机自动恢复锁定」重启恢复。
+
+### Fixed
+
+- **彻底去除刷新率变动时的整页抖动与震动**：修复 `MainActivity` 中 `DisplayListener.onDisplayChanged` 在刷新率/亮度波动时误触整页 `animateFoldOrResizeSettle` 动画的问题（现仅在折叠/旋转引起实际宽度变化 `> 40dp` 时触发）；移除 `MotionKit.animateHzNumber` 缩放回弹与点击刷新率档位时的马达触感震动；收窄 `BrightnessGuardService` 监听范围至物理屏幕尺寸真实变化。
+
+### Security
+
+- 将 `FpsOverlayService` 传递至特权 Shell 的图层与包名参数升级为严格 POSIX 单引号转义（`quotePosixShellArg`），彻底防御包含 `\`、`$()`、反引号或换行符的恶意窗口名命令注入。
+- 为 `BrightnessLockController` 可选 Root 子进程增加立即关闭 stdin、独立守护线程限长排空输出与 4 秒超时强杀，防止挂起；同时对快照还原写入的整数参数做严格范围校验。
+- 为 `FpsSessionStore.deleteSessionFromDir` 增加严格 ID 正则白名单（`fps_[0-9]{1,20}`）防御路径穿越，并为 CSV 文本字段增加电子表格公式前缀（`=` / `+` / `-` / `@`）转义。
 
 ---
 

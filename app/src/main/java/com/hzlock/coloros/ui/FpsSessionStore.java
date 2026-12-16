@@ -369,7 +369,7 @@ public final class FpsSessionStore {
     }
 
     public static boolean deleteSessionFromDir(File dir, String id) {
-        if (dir == null || id == null || id.isEmpty()) return false;
+        if (dir == null || id == null || !id.matches("fps_[0-9]{1,20}")) return false;
         File f = new File(dir, id + ".csv");
         return f.exists() && f.delete();
     }
@@ -485,6 +485,13 @@ public final class FpsSessionStore {
 
     private static String cleanCsvField(String raw) {
         if (raw == null) return "";
-        return raw.replace(",", "_").replace("\r", " ").replace("\n", " ").trim();
+        String s = raw.replace(",", "_").replace("\r", " ").replace("\n", " ").trim();
+        if (!s.isEmpty()) {
+            char c = s.charAt(0);
+            if (c == '=' || c == '+' || c == '-' || c == '@') {
+                return "'" + s;
+            }
+        }
+        return s;
     }
 }

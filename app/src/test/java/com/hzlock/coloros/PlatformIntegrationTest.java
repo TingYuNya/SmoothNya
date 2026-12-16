@@ -527,4 +527,31 @@ public class PlatformIntegrationTest {
         assertFalse(hwHbm.thermalCapping);
         assertTrue(hwHbm.appliedLowPower);
     }
+
+    @Test
+    public void securityHardeningRejectsShellInjectionPathTraversalAndCsvFormulas() throws Exception {
+        // 1. Strict POSIX single-quote encoding neutralizes $, backticks, backslashes, quotes, and newlines
+        String evilLayer = "VRI-com.evil/Act$(id)`whoami`\"\\';rm -rf /\n#1";
+        String quoted = FpsOverlayService.quotePosixShellArg(evilLayer);
+        assertTrue(quoted.startsWith("'") && quoted.endsWith("'"));
+        assertFalse(quoted.contains("\n"));
+        assertTrue(quoted.contains("'\\''"));
+
+        // 2. Session delete rejects path traversal IDs strictly
+        File dir = tempFolder.newFolder("sec_sessions_test");
+        File innocent = new File(dir.getParentFile(), "innocent.csv");
+        assertTrue(innocent.createNewFile());
+        assertFalse(FpsSessionStore.deleteSessionFromDir(dir, "../innocent"));
+        assertFalse(FpsSessionStore.deleteSessionFromDir(dir, "..\\innocent"));
+        assertFalse(FpsSessionStore.deleteSessionFromDir(dir, "fps_123/../../innocent"));
+        assertTrue("Innocent file outside session dir must remain intact", innocent.exists());
+
+        // 3. CSV export neutralizes spreadsheet formula prefixes (=, +, -, @)
+        java.util.ArrayList<FpsSessionStore.Sample> samples = new java.util.ArrayList<>();
+        samples.add(new FpsSessionStore.Sample(1_700_000_000_000L, "=HYPERLINK(\"x\")", 120f, 60f, 35f));
+        FpsSessionStore.SessionRecord rec = FpsSessionStore.saveSessionToDir(dir, "=CMD|' /C calc'!A0", samples);
+        String csv = FpsSessionStore.formatCsv(rec);
+        assertTrue(csv.contains("# device='=CMD|' /C calc'!A0"));
+        assertTrue(csv.contains(",'=HYPERLINK(\"x\"),"));
+    }
 }
